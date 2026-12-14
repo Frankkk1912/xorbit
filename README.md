@@ -64,7 +64,7 @@ bash scripts/setup-wsl-workbench.sh \
 
 Use `--agent claude` for Claude Code. Review the generated checklist, configure only approved missing tools, and have the Agent run `molecular-modeling-environment` until the current `environment_receipt.json` reports `ready: true`; docking and MD stay blocked otherwise.
 
-No Windows 11 + WSL2 machine? An experimental CPU Docker image bundles Vina, GROMACS, Open Babel and acpype and records its own version and lock hashes in the environment receipt; see [Docker runtime](plugins/xorbit/README.md#docker-runtime-cpu-experimental).
+No Windows 11 + WSL2 machine? Experimental Docker images (CPU, and NVIDIA GPU with GNINA) bundle Vina, GROMACS, Open Babel and acpype and record their own version and lock hashes in the environment receipt; see [Docker runtime](plugins/xorbit/README.md#docker-runtime-experimental).
 
 ## Installation
 

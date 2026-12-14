@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # XORBIT runtime images. Build from this directory.
 #
 #   CPU (default): AutoDock Vina, GROMACS, Open Babel, acpype (AmberTools),
@@ -81,7 +80,10 @@ LABEL org.opencontainers.image.title="XORBIT ${XORBIT_VARIANT} runtime" \
       org.opencontainers.image.version="${XORBIT_VERSION}" \
       org.opencontainers.image.revision="${XORBIT_REVISION}"
 
-USER $MAMBA_USER
+# Run as UID/GID 1000, the usual first user on a Linux host, so files written to
+# a mounted project folder belong to that user. Any other --user also works.
+ENV HOME=/tmp
+USER 1000:1000
 WORKDIR /work
 # The base image's entrypoint activates conda, which the GROMACS activation
 # script does not survive; every tool here already works straight from PATH.

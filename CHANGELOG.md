@@ -15,6 +15,11 @@ AI4S Workbench up to v0.1.0 and is XORBIT from then on.
   `cpu-fallback` profile. They bind and execute the native `gmx` path and
   version recorded in the environment receipt; GPU profiles are unchanged and
   still use the digest-pinned GROMACS image.
+- Added a GPU image variant (`--build-arg XORBIT_VARIANT=gpu`): the CUDA build
+  of GROMACS plus the checksum-pinned GNINA 1.3.3 release binary, and a new
+  `container-gpu` profile for running inside it. Readiness needs the image
+  metadata, a visible NVIDIA GPU and a GPU-enabled native `gmx`; docking and
+  MD then use the receipt-bound native executables.
 - Environment reports and receipts now record `runtime_image` (image version,
   Git revision, conda and Python lock hashes) when run inside the image.
 - Fixed the recorded tool version for tools that print a banner rule first

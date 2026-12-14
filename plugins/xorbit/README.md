@@ -78,9 +78,9 @@ node scripts/verify-plugin.mjs
 
 Then run the appropriate initializer from the same directory, review its generated checklist, configure only the missing tools you approve, and use `molecular-modeling-environment` to verify readiness before docking or MD.
 
-### Docker runtime (CPU, experimental)
+### Docker runtime (experimental)
 
-A second route runs the scientific tools from one container image instead of installing them one by one. It works on Linux, macOS and Windows hosts with Docker, and is the only route on hosts that are not Windows 11 + WSL2. The image holds AutoDock Vina, GROMACS, Open Babel, acpype (AmberTools), DSSP and gmx_MMPBSA at pinned versions, the locked Python runtime, and the packaged skill scripts behind one `xorbit` command.
+A second route runs the scientific tools from one container image instead of installing them one by one. It works on Linux, macOS and Windows hosts with Docker (BuildKit/buildx is required to build), and is the only route on hosts that are not Windows 11 + WSL2. The CPU image holds AutoDock Vina, GROMACS, Open Babel, acpype (AmberTools), DSSP and gmx_MMPBSA at pinned versions, the locked Python runtime, and the packaged skill scripts behind one `xorbit` command.
 
 ```bash
 cd xorbit/plugins/xorbit
@@ -96,11 +96,24 @@ docker run --rm -v "$PWD":/work xorbit:cpu \
 
 `xorbit smoke-test` prints the tool versions, writes a ready `cpu-fallback` receipt, and runs one tiny synthetic Vina docking and one short GROMACS energy minimization through the audited runners. Inside the image, `environment_receipt.json` also records `report.runtime_image`: the image version, the Git revision it was built from, and the SHA256 of the exact conda and Python lock files, so a result can be traced back to the image that produced it. `xorbit image` prints the same record.
 
+**GPU image (NVIDIA).** `XORBIT_VARIANT=gpu` builds the same image with the CUDA build of GROMACS and adds GNINA 1.3.3 (the checksum-pinned release binary with its CUDA 12 / cuDNN 9 libraries). The host needs an NVIDIA driver and the NVIDIA Container Toolkit. Inside it, use the `container-gpu` profile: readiness requires the image metadata, a visible GPU and a GPU-enabled `gmx`; docking, `grompp` and `mdrun` then run the native executables recorded in the receipt, with no Docker-in-Docker and no separate GROMACS image.
+
+```bash
+docker build -t xorbit:gpu --build-arg XORBIT_VARIANT=gpu \
+  --build-arg XORBIT_VERSION="$(node -p "require('./package.json').version")" \
+  --build-arg XORBIT_REVISION="$(git rev-parse HEAD)" \
+  --build-arg XORBIT_CREATED="$(date -u +%FT%TZ)" .
+
+docker run --rm --gpus all xorbit:gpu xorbit smoke-test
+docker run --rm --gpus all -v "$PWD":/work xorbit:gpu \
+  xorbit environment verify --profile container-gpu --output-dir environment
+```
+
 Current limits:
 
-- The image is `linux/amd64` only; Apple Silicon runs it under emulation, which is slow. It is built locally and is not yet published to a registry.
+- The images are `linux/amd64` only; Apple Silicon runs the CPU image under emulation, which is slow. They are built locally and are not yet published to a registry.
 - It covers environment verification, Vina docking, complex analysis, ligand parameterization, the docking-to-MD handoff, CPU MD (`grompp` and `mdrun` with the `gmx` recorded in the receipt), trajectory analysis and plotting. CPU MD is slow: keep it to short runs and use a GPU profile for production lengths.
-- GNINA (NVIDIA GPU), ChimeraX and PyMOL are not in the image.
+- GNINA is only in the GPU image. ChimeraX and PyMOL are in neither.
 - The container runs as UID 1000. If your files belong to another user, add `--user "$(id -u):$(id -g)"`.
 
 ## Installation

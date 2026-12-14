@@ -78,9 +78,9 @@ node scripts/verify-plugin.mjs
 
 随后从同一目录运行对应的初始化器，审阅生成的 checklist，仅配置你批准的缺失工具，并在对接或 MD 前使用 `molecular-modeling-environment` 验证环境就绪状态。
 
-### Docker 运行环境（CPU，实验性）
+### Docker 运行环境（实验性）
 
-第二条路线是用一个容器镜像提供全部科学工具，不必逐个手动安装。它可在装有 Docker 的 Linux、macOS 和 Windows 上运行，也是非 Windows 11 + WSL2 主机上的唯一路线。镜像内含固定版本的 AutoDock Vina、GROMACS、Open Babel、acpype（AmberTools）、DSSP 和 gmx_MMPBSA，锁定的 Python Runtime，以及统一由 `xorbit` 命令调用的打包 Skill 脚本。
+第二条路线是用一个容器镜像提供全部科学工具，不必逐个手动安装。它可在装有 Docker 的 Linux、macOS 和 Windows 上运行（构建需要 BuildKit/buildx），也是非 Windows 11 + WSL2 主机上的唯一路线。CPU 镜像内含固定版本的 AutoDock Vina、GROMACS、Open Babel、acpype（AmberTools）、DSSP 和 gmx_MMPBSA，锁定的 Python Runtime，以及统一由 `xorbit` 命令调用的打包 Skill 脚本。
 
 ```bash
 cd xorbit/plugins/xorbit
@@ -96,11 +96,24 @@ docker run --rm -v "$PWD":/work xorbit:cpu \
 
 `xorbit smoke-test` 会打印各工具版本，写出 ready 的 `cpu-fallback` 环境凭证，并通过受审计的 runner 跑一次很小的合成体系 Vina 对接和一次很短的 GROMACS 能量最小化。在镜像内，`environment_receipt.json` 还会记录 `report.runtime_image`：镜像版本、构建所用的 Git revision，以及 conda 与 Python 锁文件的 SHA256，因此每个结果都能追溯到产生它的镜像。`xorbit image` 可直接打印这份记录。
 
+**GPU 镜像（NVIDIA）。** `XORBIT_VARIANT=gpu` 会构建同一套镜像，但使用 CUDA 版 GROMACS，并加入 GNINA 1.3.3（校验和固定的官方 release 二进制及其 CUDA 12 / cuDNN 9 运行库）。宿主机需要 NVIDIA 驱动和 NVIDIA Container Toolkit。在镜像内使用 `container-gpu` profile：就绪条件是镜像元数据、可见的 GPU 和支持 GPU 的 `gmx`；之后对接、`grompp` 与 `mdrun` 都直接运行凭证中记录的本机可执行文件，不需要 Docker-in-Docker，也不需要单独的 GROMACS 镜像。
+
+```bash
+docker build -t xorbit:gpu --build-arg XORBIT_VARIANT=gpu \
+  --build-arg XORBIT_VERSION="$(node -p "require('./package.json').version")" \
+  --build-arg XORBIT_REVISION="$(git rev-parse HEAD)" \
+  --build-arg XORBIT_CREATED="$(date -u +%FT%TZ)" .
+
+docker run --rm --gpus all xorbit:gpu xorbit smoke-test
+docker run --rm --gpus all -v "$PWD":/work xorbit:gpu \
+  xorbit environment verify --profile container-gpu --output-dir environment
+```
+
 当前限制：
 
-- 镜像仅支持 `linux/amd64`；Apple Silicon 需通过模拟运行，速度较慢。镜像目前需本地构建，尚未发布到镜像仓库。
+- 镜像仅支持 `linux/amd64`；Apple Silicon 需通过模拟运行 CPU 镜像，速度较慢。镜像目前需本地构建，尚未发布到镜像仓库。
 - 已覆盖环境验证、Vina 对接、复合物分析、配体参数化、docking-to-MD 交接、CPU MD（`grompp` 与 `mdrun` 使用凭证中记录的 `gmx`）、轨迹分析和绘图。CPU MD 较慢，建议只做短时运行，正式时长请用 GPU profile。
-- 镜像不含 GNINA（NVIDIA GPU）、ChimeraX 和 PyMOL。
+- GNINA 只在 GPU 镜像中。两个镜像都不含 ChimeraX 和 PyMOL。
 - 容器以 UID 1000 运行。如果文件属于其他用户，请加上 `--user "$(id -u):$(id -g)"`。
 
 ## 安装（Installation）
