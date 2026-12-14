@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
 # Proves the runtime image works end to end: tool versions, a ready
-# environment receipt, one tiny AutoDock Vina docking and one short GROMACS
-# energy minimization, both through the audited runners. The molecules are
-# synthetic and carry no scientific meaning.
+# environment receipt, one tiny docking and one short GROMACS energy
+# minimization, both through the audited runners. The CPU image docks with
+# AutoDock Vina under the cpu-fallback profile; the GPU image docks with GNINA
+# and runs GROMACS on the GPU under the container-gpu profile. The molecules
+# are synthetic and carry no scientific meaning.
 set -euo pipefail
+
+if [[ "${XORBIT_VARIANT:-cpu}" == "gpu" ]]; then
+	PROFILE="container-gpu"
+	ENGINE="gnina"
+else
+	PROFILE="cpu-fallback"
+	ENGINE="vina"
+fi
 
 OUT="${1:-$(mktemp -d /tmp/xorbit-smoke.XXXXXX)}"
 mkdir -p "$OUT"
@@ -16,9 +26,14 @@ obabel -V
 acpype --version | grep -m1 ACPYPE
 mkdssp --version 2>&1 | head -n1
 gmx_MMPBSA --version | tail -n1
+if [[ "$PROFILE" == "container-gpu" ]]; then
+	gnina --version
+	gmx --version | grep -m1 "GPU support"
+	nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
+fi
 
-echo "== environment receipt (cpu-fallback) =="
-xorbit environment verify --profile cpu-fallback --output-dir "$OUT/environment" >/dev/null
+echo "== environment receipt ($PROFILE) =="
+xorbit environment verify --profile "$PROFILE" --output-dir "$OUT/environment" >/dev/null
 python - "$OUT/environment/environment_receipt.json" <<'PY'
 import json, sys
 receipt = json.load(open(sys.argv[1]))
@@ -27,7 +42,7 @@ print("runtime image:", receipt["report"]["runtime_image"])
 sys.exit(0 if receipt["ready"] is True and receipt["report"]["runtime_image"]["detected"] else 1)
 PY
 
-echo "== tiny Vina docking through the audited runner =="
+echo "== tiny $ENGINE docking through the audited runner =="
 obabel -:"CC(N)C(=O)NCC(=O)NC(C)C(=O)O" --gen3d -opdb -O receptor.pdb >/dev/null 2>&1
 obabel receptor.pdb -xr -opdbqt -O receptor.pdbqt >/dev/null 2>&1
 obabel -:"CCO" --gen3d -opdbqt -O ligand.pdbqt >/dev/null 2>&1
@@ -36,7 +51,7 @@ xyz = [tuple(float(line[c:c + 8]) for c in (30, 38, 46)) for line in open("recep
 print(",".join(f"{sum(axis) / len(xyz):.3f}" for axis in zip(*xyz)))
 PY
 )"
-xorbit dock run --backend vina --profile cpu-fallback \
+xorbit dock run --backend "$ENGINE" --profile "$PROFILE" \
 	--receptor receptor.pdbqt --ligand ligand.pdbqt \
 	--center "$center" --size 16,16,16 --seed 7 \
 	--environment-receipt "$OUT/environment/environment_receipt.json" \
@@ -45,7 +60,7 @@ python - "$OUT/docking/ranked_poses.json" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 poses = data["poses"] if isinstance(data, dict) else data
-print("poses:", len(poses))
+print("poses:", len(poses), "| scores:", sorted(poses[0]["scores"]) if poses else [])
 sys.exit(0 if poses else 1)
 PY
 
@@ -74,19 +89,19 @@ coulombtype   = PME
 rcoulomb      = 0.9
 rvdw          = 0.9
 MDP
-python - "$OUT" <<'PY'
+python - "$OUT" "$PROFILE" <<'PY'
 import json, pathlib, sys
 out = pathlib.Path(sys.argv[1])
 (out / "md" / "md_run_manifest.json").write_text(json.dumps({
     "schema_version": "1.0",
     "artifact_type": "md_run_manifest",
     "work_dir": str(out / "md"),
-    "duration_plan": {"profile": "cpu-fallback"},
+    "duration_plan": {"profile": sys.argv[2]},
     "environment_receipt": {"path": str(out / "environment" / "environment_receipt.json"), "ready": True},
     "stages": {},
 }, indent=2) + "\n")
 PY
-xorbit md-run plan-stage --stage em --deffnm em --profile cpu-fallback --threads 2 --output em_stage_plan.json >/dev/null
+xorbit md-run plan-stage --stage em --deffnm em --profile "$PROFILE" --threads 2 --output em_stage_plan.json >/dev/null
 xorbit md-run plan-grompp --manifest md_run_manifest.json --stage-plan em_stage_plan.json \
 	--mdp em.mdp --topology topol.top --coordinate water.gro --maxwarn 0 --output em_grompp_plan.json >/dev/null
 xorbit md-run grompp --plan em_grompp_plan.json --manifest md_run_manifest.json --stage-plan em_stage_plan.json \
@@ -98,6 +113,7 @@ stage = json.load(open(sys.argv[1]))["stages"]["em"]
 grompp = json.load(open(sys.argv[2]))
 print("grompp:", grompp["status"], "with", grompp["gromacs_executable"])
 print("em:", stage["status"], "| artifacts:", sorted(stage["artifacts"]))
+print("mdrun:", " ".join(stage["command"]))
 sys.exit(0 if grompp["status"] == stage["status"] == "completed" else 1)
 PY
 

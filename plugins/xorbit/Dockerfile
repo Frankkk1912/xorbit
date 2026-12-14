@@ -1,24 +1,53 @@
-# XORBIT CPU runtime image: AutoDock Vina, GROMACS, Open Babel, acpype
-# (AmberTools), DSSP and gmx_MMPBSA plus the locked Python runtime and the
-# packaged skills. Build from this directory:
+# syntax=docker/dockerfile:1
+# XORBIT runtime images. Build from this directory.
 #
-#   docker build -t xorbit:cpu .
+#   CPU (default): AutoDock Vina, GROMACS, Open Babel, acpype (AmberTools),
+#   DSSP and gmx_MMPBSA, the locked Python runtime and the packaged skills.
 #
-# GNINA (NVIDIA GPU), ChimeraX and PyMOL are not part of this image.
+#     docker build -t xorbit:cpu .
+#
+#   GPU (NVIDIA): the same tools with the CUDA build of GROMACS, plus GNINA.
+#
+#     docker build -t xorbit:gpu --build-arg XORBIT_VARIANT=gpu .
+#     docker run --rm --gpus all xorbit:gpu xorbit smoke-test
+#
+# ChimeraX and PyMOL are not part of either image.
 ARG MICROMAMBA_IMAGE=mambaorg/micromamba:2.3.3-ubuntu22.04
-FROM ${MICROMAMBA_IMAGE}
+ARG XORBIT_VARIANT=cpu
 
-ARG XORBIT_VERSION=0.0.0-dev
-ARG XORBIT_REVISION=unknown
-ARG XORBIT_CREATED=unknown
-
+FROM ${MICROMAMBA_IMAGE} AS tools-cpu
 USER root
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-
 COPY docker/environment.yml /opt/xorbit/environment.yml
 RUN micromamba install -y -n base -f /opt/xorbit/environment.yml \
     && micromamba env export -n base --explicit > /opt/xorbit/conda-explicit.lock \
     && micromamba clean --all --yes
+
+FROM ${MICROMAMBA_IMAGE} AS tools-gpu
+USER root
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+ARG GNINA_VERSION=1.3.3
+ARG GNINA_SHA256=3340c1f49cd3c7c84d8699182a1c6af13c7fa2a22448d1204640446106f72172
+ARG GNINA_URL=https://github.com/gnina/gnina/releases/download/v${GNINA_VERSION}/gnina.cuda12.8.static
+COPY docker/environment-gpu.yml /opt/xorbit/environment.yml
+# No GPU exists at build time; CONDA_OVERRIDE_CUDA lets the CUDA builds resolve.
+RUN CONDA_OVERRIDE_CUDA=11.8 micromamba install -y -n base -f /opt/xorbit/environment.yml \
+    && micromamba env export -n base --explicit > /opt/xorbit/conda-explicit.lock \
+    && micromamba clean --all --yes
+COPY docker/environment-gnina-cuda.yml /opt/xorbit/gnina/environment.yml
+RUN CONDA_OVERRIDE_CUDA=12.8 micromamba create -y -p /opt/xorbit/gnina/cuda -f /opt/xorbit/gnina/environment.yml \
+    && micromamba env export -p /opt/xorbit/gnina/cuda --explicit > /opt/xorbit/gnina/cuda-explicit.lock \
+    && micromamba clean --all --yes
+ADD --checksum=sha256:${GNINA_SHA256} --chmod=0755 ${GNINA_URL} /opt/xorbit/gnina/gnina.real
+COPY --chmod=0755 docker/gnina /opt/xorbit/bin/gnina
+ENV GNINA_VERSION=${GNINA_VERSION} GNINA_SHA256=${GNINA_SHA256} \
+    NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+FROM tools-${XORBIT_VARIANT} AS runtime
+ARG XORBIT_VARIANT
+ARG XORBIT_VERSION=0.0.0-dev
+ARG XORBIT_REVISION=unknown
+ARG XORBIT_CREATED=unknown
 
 ENV PATH=/opt/conda/bin:/opt/xorbit/bin:$PATH \
     AMBERHOME=/opt/conda \
@@ -30,6 +59,7 @@ ENV PATH=/opt/conda/bin:/opt/xorbit/bin:$PATH \
     MPLCONFIGDIR=/tmp/matplotlib \
     MPLBACKEND=Agg \
     PYTHONDONTWRITEBYTECODE=1 \
+    XORBIT_VARIANT=${XORBIT_VARIANT} \
     XORBIT_IMAGE_METADATA=/opt/xorbit/image.json
 
 COPY pyproject.toml uv.lock /opt/xorbit/plugin/
@@ -41,27 +71,13 @@ ENV UV_NO_SYNC=1 UV_OFFLINE=1
 
 COPY runtime-contract.json /opt/xorbit/plugin/
 COPY skills /opt/xorbit/plugin/skills
-COPY docker/xorbit docker/smoke-test.sh /opt/xorbit/bin/
-RUN chmod 0755 /opt/xorbit/bin/xorbit /opt/xorbit/bin/smoke-test.sh \
-    && python - <<PY
-import hashlib, json, pathlib
-root = pathlib.Path("/opt/xorbit")
-digest = lambda name: hashlib.sha256((root / name).read_bytes()).hexdigest()
-(root / "image.json").write_text(json.dumps({
-    "schema_version": "1.0",
-    "artifact_type": "xorbit_runtime_image",
-    "name": "xorbit-cpu",
-    "version": "${XORBIT_VERSION}",
-    "revision": "${XORBIT_REVISION}",
-    "created": "${XORBIT_CREATED}",
-    "conda_lock": {"path": "/opt/xorbit/conda-explicit.lock", "sha256": digest("conda-explicit.lock")},
-    "python_lock": {"path": "/opt/xorbit/plugin/uv.lock", "sha256": digest("plugin/uv.lock")},
-}, indent=2) + "\n")
-PY
+COPY --chmod=0755 docker/xorbit docker/smoke-test.sh /opt/xorbit/bin/
+COPY docker/write-image-metadata.py /opt/xorbit/write-image-metadata.py
+RUN XORBIT_VERSION="${XORBIT_VERSION}" XORBIT_REVISION="${XORBIT_REVISION}" XORBIT_CREATED="${XORBIT_CREATED}" \
+    python /opt/xorbit/write-image-metadata.py
 
-LABEL org.opencontainers.image.title="XORBIT CPU runtime" \
+LABEL org.opencontainers.image.title="XORBIT ${XORBIT_VARIANT} runtime" \
       org.opencontainers.image.source="https://github.com/Frankkk1912/xorbit" \
-      org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${XORBIT_VERSION}" \
       org.opencontainers.image.revision="${XORBIT_REVISION}"
 

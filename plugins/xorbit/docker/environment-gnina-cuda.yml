@@ -1,0 +1,15 @@
+# CUDA 12 and cuDNN 9 runtime libraries that the GNINA release binary loads.
+# They live in their own prefix (/opt/xorbit/gnina/cuda) because GROMACS 2023.4
+# on conda-forge is built against CUDA 11 and the two cannot share one
+# environment. Only the gnina wrapper puts this prefix on the library path.
+name: gnina-cuda
+channels:
+  - conda-forge
+dependencies:
+  - cuda-version=12.8
+  - cudnn=9.10
+  - cuda-cudart
+  - libcublas
+  - libcufft
+  - libcusolver
+  - libcusparse

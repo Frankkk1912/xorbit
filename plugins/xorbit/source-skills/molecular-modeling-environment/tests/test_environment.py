@@ -57,6 +57,40 @@ class CommandVersionTests(unittest.TestCase):
         self.assertEqual(record["version"], "| ACPYPE: AnteChamber PYthon Parser interfacE v. 2023.10.27 |")
 
 
+class ContainerGpuProfileTests(unittest.TestCase):
+    def report(self, *, image=True, gpu=0, gmx=True, gpu_support="CUDA"):
+        return {
+            "tools": {"uv": {"available": True}, "gmx": {"available": gmx}},
+            "host": {"wsl": False},
+            "runtime_image": {"detected": image},
+            "gpu": {"returncode": gpu},
+            "native_gromacs": {"gpu_support": gpu_support, "enabled": gpu_support not in (None, "disabled")},
+        }
+
+    def test_ready_needs_image_visible_gpu_and_gpu_enabled_gmx(self):
+        self.assertEqual(ENVIRONMENT.readiness(self.report(), "container-gpu"), (True, []))
+
+    def test_each_missing_requirement_blocks_readiness(self):
+        cases = {
+            "XORBIT GPU runtime image": self.report(image=False),
+            "not visible": self.report(gpu=1),
+            "GROMACS is unavailable": self.report(gmx=False),
+            "without GPU support": self.report(gpu_support="disabled"),
+        }
+        for expected, report in cases.items():
+            ready, warnings = ENVIRONMENT.readiness(report, "container-gpu")
+            self.assertFalse(ready, expected)
+            self.assertTrue(any(expected in warning for warning in warnings), (expected, warnings))
+
+    def test_native_gromacs_gpu_support_is_read_from_the_gmx_banner(self):
+        for banner, expected in (("GPU support:        CUDA\n", ("CUDA", True)), ("GPU support:        disabled\n", ("disabled", False)), ("no such line\n", (None, False))):
+            completed = subprocess.CompletedProcess(["gmx", "--version"], 0, stdout="GROMACS version:    2023.4\n" + banner, stderr="")
+            with mock.patch.object(ENVIRONMENT.subprocess, "run", return_value=completed):
+                record = ENVIRONMENT.native_gromacs_gpu("/opt/conda/bin/gmx")
+            self.assertEqual((record["gpu_support"], record["enabled"]), expected)
+        self.assertEqual(ENVIRONMENT.native_gromacs_gpu(None), {"executable": None, "gpu_support": None, "enabled": False})
+
+
 class EnvironmentCliTests(unittest.TestCase):
     def test_audit_and_plan_write_structured_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:

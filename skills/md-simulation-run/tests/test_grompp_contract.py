@@ -257,7 +257,7 @@ class CpuFallbackGromppTests(unittest.TestCase):
     def invoke(self, *args):
         return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], text=True, capture_output=True, check=False)
 
-    def fixture(self, root: Path, profile: str = "cpu-fallback"):
+    def fixture(self, root: Path, profile: str = "cpu-fallback", native_gpu: str = "disabled", gpu_returncode: int = 1):
         work = root / "work"
         work.mkdir()
         gmx = root / "receipt-gmx"
@@ -279,7 +279,11 @@ pathlib.Path(args[args.index('-o') + 1]).write_text('fake tpr output\\n')
                     "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
                     "profile": profile,
                     "ready": True,
-                    "report": {"tools": {"gmx": {"available": True, "path": str(gmx), "version": "GROMACS 2023.4"}}},
+                    "report": {
+                        "tools": {"gmx": {"available": True, "path": str(gmx), "version": "GROMACS 2023.4"}},
+                        "native_gromacs": {"gpu_support": native_gpu, "enabled": native_gpu != "disabled"},
+                        "gpu": {"returncode": gpu_returncode},
+                    },
                 }
             )
         )
@@ -333,6 +337,29 @@ pathlib.Path(args[args.index('-o') + 1]).write_text('fake tpr output\\n')
             planned = self.invoke("plan-grompp", *fixture["inputs"], "--maxwarn", "0", "--output", root / "plan.json")
             self.assertNotEqual(planned.returncode, 0)
             self.assertIn("does not verify gmx", planned.stderr)
+
+    def test_container_gpu_binds_native_gmx_and_plans_gpu_nonbonded_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = self.fixture(root, profile="container-gpu", native_gpu="CUDA", gpu_returncode=0)
+            stage_plan = json.loads((root / "em_stage_plan.json").read_text())
+            self.assertEqual(stage_plan["command"][-2:], ["-nb", "gpu"])
+            plan_path = root / "em_grompp_plan.json"
+            planned = self.invoke("plan-grompp", *fixture["inputs"], "--maxwarn", "0", "--output", plan_path)
+            self.assertEqual(planned.returncode, 0, planned.stderr)
+            self.assertEqual(json.loads(plan_path.read_text())["runtime"]["gmx_path"], str(fixture["gmx"].resolve()))
+            done = self.invoke("grompp", "--plan", plan_path, *fixture["inputs"], "--output", root / "receipt.json")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(json.loads((root / "receipt.json").read_text())["command"][0], str(fixture["gmx"].resolve()))
+
+    def test_container_gpu_receipt_must_prove_gpu_gromacs_and_a_visible_gpu(self):
+        for kwargs, expected in (({"native_gpu": "disabled", "gpu_returncode": 0}, "GPU-enabled native GROMACS"), ({"native_gpu": "CUDA", "gpu_returncode": 1}, "visible NVIDIA GPU")):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                fixture = self.fixture(root, profile="container-gpu", **kwargs)
+                planned = self.invoke("plan-grompp", *fixture["inputs"], "--maxwarn", "0", "--output", root / "plan.json")
+                self.assertNotEqual(planned.returncode, 0)
+                self.assertIn(expected, planned.stderr)
 
     def test_remote_profile_is_still_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

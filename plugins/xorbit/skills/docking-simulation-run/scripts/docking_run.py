@@ -403,7 +403,7 @@ def main() -> None:
     run = sub.add_parser("run")
     run.add_argument("--backend", choices=("auto", "gnina", "vina"), required=True)
     run.add_argument(
-        "--profile", choices=("wsl2-gpu", "linux-gpu", "cpu-fallback"), required=True
+        "--profile", choices=("wsl2-gpu", "linux-gpu", "cpu-fallback", "container-gpu"), required=True
     )
     run.add_argument("--receptor", required=True)
     run.add_argument("--ligand", required=True)

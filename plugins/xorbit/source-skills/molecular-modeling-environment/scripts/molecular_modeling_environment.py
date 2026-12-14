@@ -16,7 +16,10 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-PROFILES = ("wsl2-gpu", "linux-gpu", "linux-ssh", "cpu-fallback")
+PROFILES = ("wsl2-gpu", "linux-gpu", "linux-ssh", "cpu-fallback", "container-gpu")
+# container-gpu: inside the XORBIT GPU runtime image, started with GPU access.
+# GROMACS and GNINA are native executables in the image; no Docker is used.
+CONTAINER_GPU_PROFILE = "container-gpu"
 TOOLS = ("uv", "docker", "gmx", "gnina", "vina", "obabel", "mkdssp", "gmx_MMPBSA", "acpype", "pymol", "chimerax", "micromamba", "conda", "mamba")
 MMPBSA_ANALYSIS_COMPONENT = "gmx-mmpbsa"
 ALLOWED_COMPONENTS = {"uv", "pymol-open-source", "gromacs", "vina", "dssp", "openbabel", "acpype", MMPBSA_ANALYSIS_COMPONENT}
@@ -148,6 +151,25 @@ def runtime_image() -> dict[str, Any]:
     return record
 
 
+def native_gromacs_gpu(executable: str | None) -> dict[str, Any]:
+    """Report whether a native gmx was built with GPU support, from its own banner."""
+    record: dict[str, Any] = {"executable": executable, "gpu_support": None, "enabled": False}
+    if not executable:
+        return record
+    try:
+        result = subprocess.run([executable, "--version"], text=True, capture_output=True, timeout=12, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        record["error"] = str(exc)
+        return record
+    for line in (result.stdout + "\n" + result.stderr).splitlines():
+        if line.strip().lower().startswith("gpu support:"):
+            value = line.split(":", 1)[1].strip()
+            record["gpu_support"] = value
+            record["enabled"] = bool(value) and value.lower() != "disabled"
+            break
+    return record
+
+
 def is_wsl() -> bool:
     release = platform.release().lower()
     return "microsoft" in release or "wsl" in release or Path("/proc/sys/fs/binfmt_misc/WSLInterop").exists()
@@ -250,6 +272,7 @@ def audit(profile: str, output_dir: Path | None = None) -> dict[str, Any]:
         "profile": profile,
         "host": {"system": platform.system(), "release": platform.release(), "machine": platform.machine(), "python": sys.version.split()[0], "wsl": is_wsl()},
         "runtime_image": runtime_image(),
+        "native_gromacs": native_gromacs_gpu(tools["gmx"]["path"]),
         "tools": tools,
         "trajectory_analysis": {
             "gromacs": analysis_gromacs,
@@ -295,6 +318,15 @@ def readiness(report: dict[str, Any], profile: str) -> tuple[bool, list[str]]:
             warnings.append(f"Docker route cannot be verified ({docker_status}).")
         if not report["gromacs_container"]["available"]:
             warnings.append(f"Pinned GROMACS image cannot be verified ({GROMACS_GPU_IMAGE}).")
+    if profile == CONTAINER_GPU_PROFILE:
+        if not report["runtime_image"]["detected"]:
+            warnings.append("container-gpu requires execution inside the XORBIT GPU runtime image.")
+        if report["gpu"].get("returncode") != 0:
+            warnings.append("NVIDIA GPU is not visible in this container; start it with GPU access (docker run --gpus all).")
+        if not tools["gmx"]["available"]:
+            warnings.append("GROMACS is unavailable for the container-gpu profile.")
+        elif not report["native_gromacs"]["enabled"]:
+            warnings.append("The native GROMACS in this image was built without GPU support.")
     if profile == "cpu-fallback" and not tools["gmx"]["available"]:
         warnings.append("GROMACS is unavailable for the CPU fallback profile.")
     if profile == "linux-ssh":
@@ -441,6 +473,15 @@ def onboard(profile: str, output_dir: Path) -> dict[str, Any]:
             add("Install Docker", "handoff", "Docker Desktop (WSL2) or a native Docker engine is an administrator-controlled install; the workbench only detects it.")
         else:
             add("Verify Docker route", "handoff", f"Docker is present but not usable from here ({docker_status}). Adding your user to the docker group or starting the daemon is a manual step.")
+    if profile == CONTAINER_GPU_PROFILE:
+        if report["runtime_image"]["detected"]:
+            add("Confirm you are inside the XORBIT GPU runtime image", "done", "container-gpu uses the tools built into the image.", evidence=f"{report['runtime_image'].get('name')} {report['runtime_image'].get('version')}")
+        else:
+            add("Confirm you are inside the XORBIT GPU runtime image", "handoff", "No XORBIT image metadata was found. Build the GPU image and run this command inside it.")
+        if report["gpu"].get("returncode") == 0:
+            add("Verify NVIDIA GPU visibility", "done", "GNINA and GROMACS in the image use the GPU.", evidence=str(report["gpu"].get("stdout", "")).strip().splitlines()[0] if report["gpu"].get("stdout") else "nvidia-smi succeeded")
+        else:
+            add("Verify NVIDIA GPU visibility", "handoff", "The container cannot see an NVIDIA GPU. Start it with GPU access; the host needs an NVIDIA driver and the NVIDIA Container Toolkit, which are never installed automatically.", command="docker run --gpus all ...")
     for component in sorted(ALLOWED_COMPONENTS - {"uv"}):
         if component == "gromacs" and profile in {"wsl2-gpu", "linux-gpu"}:
             container = report["gromacs_container"]

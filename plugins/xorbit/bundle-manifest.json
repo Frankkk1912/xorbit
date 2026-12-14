@@ -1,12 +1,12 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-14T13:06:32.127Z",
+  "generated_at": "2026-12-14T13:17:44.334Z",
   "source_root": "source-skills",
   "bundles": [
     {
       "source": "molecular-modeling-environment",
       "destination": "skills/molecular-modeling-environment",
-      "sha256": "10ce01bf552dc5291e6fa54458dff57121fcceacd44105358eedf62eadeb973e"
+      "sha256": "6b7ce60c4a84a5ff507ec088ea5fe8fd55f2c12fb21ab42727c5579fb061220a"
     },
     {
       "source": "molecular-geometry-common",
@@ -21,7 +21,7 @@
     {
       "source": "docking-simulation-run",
       "destination": "skills/docking-simulation-run",
-      "sha256": "8f688b764134cbd1051b95e3a555b45bfcef60affca21d2cde97a23f6425f7ee"
+      "sha256": "96692a76b94f4213c36005f37b6e9623eb1f8a6db2eb95cafbc8392a93969cbc"
     },
     {
       "source": "docking-complex-analysis",
@@ -51,7 +51,7 @@
     {
       "source": "md-simulation-run",
       "destination": "skills/md-simulation-run",
-      "sha256": "3197309eb1a22f3f09c8af3f0791c327cdafd618a7cd42c36576ee294082dbd3"
+      "sha256": "f44dfab94f11a033b0c536610c3f9dfb694498624a1b7908b07808594b5ab175"
     },
     {
       "source": "md-trajectory-analysis",
