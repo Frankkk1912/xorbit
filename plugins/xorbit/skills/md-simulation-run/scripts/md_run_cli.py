@@ -114,6 +114,21 @@ def gromacs_command(receipt: dict, work_dir: Path, gmx_args: list[str]) -> list[
     return [receipt_executable(receipt, "docker"), "run", "--rm", "--gpus", "all", "-v", f"{work_dir.resolve()}:/work", "-w", "/work", digest, "gmx", *gmx_args[1:]]
 
 
+def grompp_runtime(receipt: dict, profile: str) -> dict:
+    """Return the receipt-bound GROMACS runtime that a grompp plan is tied to.
+
+    GPU profiles use the pinned GROMACS image through Docker. cpu-fallback uses
+    the native gmx executable that the receipt verified, which is how the
+    XORBIT CPU runtime image runs.
+    """
+    if profile in GPU_PROFILES:
+        container = receipt.get("report", {}).get("gromacs_container", {})
+        return {"docker_path": receipt_executable(receipt, "docker"), "gromacs_image_digest": container.get("digest") if isinstance(container, dict) else None}
+    if profile == "cpu-fallback":
+        return {"gmx_path": receipt_executable(receipt, "gmx"), "gmx_version": receipt.get("report", {}).get("tools", {}).get("gmx", {}).get("version")}
+    raise MDError("Audited grompp requires a GPU profile with the pinned GROMACS Docker container, or cpu-fallback with a receipt-verified native gmx.")
+
+
 def require_file(path: Path, label: str) -> Path:
     try:
         valid = path.is_file() and path.stat().st_size > 0
@@ -182,8 +197,8 @@ def build_grompp_plan(args: argparse.Namespace) -> dict:
     stage_plan = read_stage_plan(stage_plan_path)
     stage = stage_plan["stage"]
     profile = stage_plan["profile"]
-    if profile not in GPU_PROFILES:
-        raise MDError("Audited grompp currently requires a GPU profile and the pinned GROMACS Docker container.")
+    if profile not in GPU_PROFILES and profile != "cpu-fallback":
+        raise MDError("Audited grompp requires a GPU profile with the pinned GROMACS Docker container, or cpu-fallback with a receipt-verified native gmx.")
     if profile != manifest.get("duration_plan", {}).get("profile"):
         raise MDError("Stage plan profile does not match the prepared MD manifest.")
     mdp = require_file(args.mdp, "MDP input")
@@ -219,9 +234,7 @@ def build_grompp_plan(args: argparse.Namespace) -> dict:
     receipt_path = require_file(Path(receipt_value), "environment receipt")
     receipt = load(receipt_path)
     validate_receipt(receipt, profile)
-    docker_path = receipt_executable(receipt, "docker")
-    container = receipt.get("report", {}).get("gromacs_container", {})
-    image_digest = container.get("digest")
+    runtime = grompp_runtime(receipt, profile)
     command = ["gmx", "grompp", "-f", mdp_rel, "-c", coordinate_rel, "-p", topology_rel, "-o", f"{stage_plan['deffnm']}.tpr"]
     if reference_rel is not None:
         command.extend(["-r", reference_rel])
@@ -244,7 +257,7 @@ def build_grompp_plan(args: argparse.Namespace) -> dict:
             "reference": reference,
             "environment_receipt": file_reference(receipt_path),
         },
-        "runtime": {"docker_path": docker_path, "gromacs_image_digest": image_digest},
+        "runtime": runtime,
         "parameters": {"maxwarn": args.maxwarn, "warning_rationale": args.warning_rationale},
         "output": {"path": str((work / f"{stage_plan['deffnm']}.tpr").resolve()), "deffnm": stage_plan["deffnm"]},
         "command": command,
@@ -293,8 +306,8 @@ def execute_grompp(args: argparse.Namespace) -> dict:
     stage_plan = read_stage_plan(args.stage_plan)
     if stage_plan.get("stage") != plan.get("stage") or stage_plan.get("deffnm") != plan.get("deffnm") or stage_plan.get("profile") != plan.get("profile"):
         raise MDError("Stage plan fields do not match the grompp plan.")
-    if plan.get("profile") not in GPU_PROFILES:
-        raise MDError("Grompp execution requires a GPU profile and the pinned GROMACS Docker container.")
+    if plan.get("profile") not in GPU_PROFILES and plan.get("profile") != "cpu-fallback":
+        raise MDError("Grompp execution requires a GPU profile with the pinned GROMACS Docker container, or cpu-fallback with a receipt-verified native gmx.")
     expected_output = {"path": str((work / f"{plan['deffnm']}.tpr").resolve()), "deffnm": plan["deffnm"]}
     if plan.get("output") != expected_output:
         raise MDError("Grompp output binding does not match the structured plan.")
@@ -319,10 +332,11 @@ def execute_grompp(args: argparse.Namespace) -> dict:
         raise MDError("Environment receipt hash changed after grompp planning.")
     receipt = load(receipt_path)
     validate_receipt(receipt, plan["profile"])
-    docker_path = receipt_executable(receipt, "docker")
-    container = receipt.get("report", {}).get("gromacs_container", {})
-    if docker_path != plan.get("runtime", {}).get("docker_path") or container.get("digest") != plan.get("runtime", {}).get("gromacs_image_digest"):
-        raise MDError("Receipt-bound Docker path or GROMACS image digest changed after planning.")
+    runtime = grompp_runtime(receipt, plan["profile"])
+    if runtime != plan.get("runtime"):
+        if plan["profile"] in GPU_PROFILES:
+            raise MDError("Receipt-bound Docker path or GROMACS image digest changed after planning.")
+        raise MDError("Receipt-bound native gmx path or version changed after planning.")
     expected_command = ["gmx", "grompp", "-f", work_relative(args.mdp, work, "MDP input"), "-c", work_relative(coordinate, work, "grompp coordinate input"), "-p", work_relative(args.topology, work, "topology input"), "-o", f"{plan['deffnm']}.tpr"]
     if args.reference is not None:
         if plan["stage"] not in {"nvt", "npt"} or not mdp_has_position_restraints(args.mdp):
@@ -344,11 +358,14 @@ def execute_grompp(args: argparse.Namespace) -> dict:
         raise MDError("Grompp receipt output must not overwrite a plan, input, TPR, or log.")
     if tpr.exists():
         tpr.unlink()
-    command = gromacs_command(receipt, work, expected_command)
+    if plan["profile"] in GPU_PROFILES:
+        command = gromacs_command(receipt, work, expected_command)
+    else:
+        command = [runtime["gmx_path"], *expected_command[1:]]
     try:
         result = subprocess.run(command, cwd=work, text=True, capture_output=True, check=False)
     except OSError as exc:
-        result = subprocess.CompletedProcess(command, 127, "", f"Cannot execute receipt-bound Docker: {exc}")
+        result = subprocess.CompletedProcess(command, 127, "", f"Cannot execute receipt-bound GROMACS: {exc}")
     log.write_text(result.stdout + "\n--- STDERR ---\n" + result.stderr, encoding="utf-8")
     completed = result.returncode == 0 and tpr.is_file() and tpr.stat().st_size > 0
     status_value = "completed" if completed else "failed" if result.returncode else "incomplete"
@@ -361,7 +378,9 @@ def execute_grompp(args: argparse.Namespace) -> dict:
         "deffnm": plan["deffnm"],
         "plan": file_reference(plan_path),
         "profile": plan["profile"],
-        "gromacs_image_digest": container.get("digest"),
+        "gromacs_image_digest": runtime.get("gromacs_image_digest"),
+        "gromacs_executable": runtime.get("gmx_path"),
+        "gromacs_version": runtime.get("gmx_version"),
         "command": command,
         "returncode": result.returncode,
         "log": file_reference(log),

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Proves the runtime image works end to end: tool versions, a ready
-# environment receipt, and one tiny AutoDock Vina docking through the audited
-# runner. The molecules are synthetic and carry no scientific meaning.
+# environment receipt, one tiny AutoDock Vina docking and one short GROMACS
+# energy minimization, both through the audited runners. The molecules are
+# synthetic and carry no scientific meaning.
 set -euo pipefail
 
 OUT="${1:-$(mktemp -d /tmp/xorbit-smoke.XXXXXX)}"
@@ -46,6 +47,58 @@ data = json.load(open(sys.argv[1]))
 poses = data["poses"] if isinstance(data, dict) else data
 print("poses:", len(poses))
 sys.exit(0 if poses else 1)
+PY
+
+echo "== GROMACS energy minimization through the audited grompp and run steps =="
+# A small water box. The run manifest is written by hand here because this
+# test checks the runtime only; real projects get it from `xorbit md-run prepare`.
+mkdir -p "$OUT/md"
+cd "$OUT/md"
+gmx solvate -cs spc216.gro -box 2 2 2 -o water.gro >/dev/null 2>&1
+cat >topol.top <<TOP
+#include "oplsaa.ff/forcefield.itp"
+#include "oplsaa.ff/spce.itp"
+
+[ system ]
+XORBIT smoke-test water box
+
+[ molecules ]
+SOL $(($(sed -n 2p water.gro) / 3))
+TOP
+cat >em.mdp <<'MDP'
+integrator    = steep
+nsteps        = 50
+emtol         = 100
+cutoff-scheme = Verlet
+coulombtype   = PME
+rcoulomb      = 0.9
+rvdw          = 0.9
+MDP
+python - "$OUT" <<'PY'
+import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+(out / "md" / "md_run_manifest.json").write_text(json.dumps({
+    "schema_version": "1.0",
+    "artifact_type": "md_run_manifest",
+    "work_dir": str(out / "md"),
+    "duration_plan": {"profile": "cpu-fallback"},
+    "environment_receipt": {"path": str(out / "environment" / "environment_receipt.json"), "ready": True},
+    "stages": {},
+}, indent=2) + "\n")
+PY
+xorbit md-run plan-stage --stage em --deffnm em --profile cpu-fallback --threads 2 --output em_stage_plan.json >/dev/null
+xorbit md-run plan-grompp --manifest md_run_manifest.json --stage-plan em_stage_plan.json \
+	--mdp em.mdp --topology topol.top --coordinate water.gro --maxwarn 0 --output em_grompp_plan.json >/dev/null
+xorbit md-run grompp --plan em_grompp_plan.json --manifest md_run_manifest.json --stage-plan em_stage_plan.json \
+	--mdp em.mdp --topology topol.top --coordinate water.gro --output em_grompp_receipt.json >/dev/null
+xorbit md-run run --manifest md_run_manifest.json --stage-plan em_stage_plan.json --output md_run_manifest.json >/dev/null
+python - md_run_manifest.json em_grompp_receipt.json <<'PY'
+import json, sys
+stage = json.load(open(sys.argv[1]))["stages"]["em"]
+grompp = json.load(open(sys.argv[2]))
+print("grompp:", grompp["status"], "with", grompp["gromacs_executable"])
+print("em:", stage["status"], "| artifacts:", sorted(stage["artifacts"]))
+sys.exit(0 if grompp["status"] == stage["status"] == "completed" else 1)
 PY
 
 echo "XORBIT smoke test passed. Outputs: $OUT"

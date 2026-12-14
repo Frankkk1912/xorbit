@@ -94,12 +94,12 @@ docker run --rm -v "$PWD":/work xorbit:cpu \
   xorbit environment verify --profile cpu-fallback --output-dir environment
 ```
 
-`xorbit smoke-test` 会打印各工具版本，写出 ready 的 `cpu-fallback` 环境凭证，并通过受审计的 runner 跑一次很小的合成体系 Vina 对接。在镜像内，`environment_receipt.json` 还会记录 `report.runtime_image`：镜像版本、构建所用的 Git revision，以及 conda 与 Python 锁文件的 SHA256，因此每个结果都能追溯到产生它的镜像。`xorbit image` 可直接打印这份记录。
+`xorbit smoke-test` 会打印各工具版本，写出 ready 的 `cpu-fallback` 环境凭证，并通过受审计的 runner 跑一次很小的合成体系 Vina 对接和一次很短的 GROMACS 能量最小化。在镜像内，`environment_receipt.json` 还会记录 `report.runtime_image`：镜像版本、构建所用的 Git revision，以及 conda 与 Python 锁文件的 SHA256，因此每个结果都能追溯到产生它的镜像。`xorbit image` 可直接打印这份记录。
 
 当前限制：
 
 - 镜像仅支持 `linux/amd64`；Apple Silicon 需通过模拟运行，速度较慢。镜像目前需本地构建，尚未发布到镜像仓库。
-- 已覆盖环境验证、Vina 对接、复合物分析、配体参数化、docking-to-MD 交接、轨迹分析和绘图。受审计的 `grompp` 与 MD 阶段 runner 仍要求 GPU profile 和锁定的 GROMACS GPU 镜像。
+- 已覆盖环境验证、Vina 对接、复合物分析、配体参数化、docking-to-MD 交接、CPU MD（`grompp` 与 `mdrun` 使用凭证中记录的 `gmx`）、轨迹分析和绘图。CPU MD 较慢，建议只做短时运行，正式时长请用 GPU profile。
 - 镜像不含 GNINA（NVIDIA GPU）、ChimeraX 和 PyMOL。
 - 容器以 UID 1000 运行。如果文件属于其他用户，请加上 `--user "$(id -u):$(id -g)"`。
 

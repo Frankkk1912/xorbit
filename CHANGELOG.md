@@ -9,7 +9,12 @@ AI4S Workbench up to v0.1.0 and is XORBIT from then on.
   AutoDock Vina, GROMACS, Open Babel, acpype, DSSP and gmx_MMPBSA at pinned
   versions, the locked Python runtime and an `xorbit` command for the packaged
   skill scripts. `xorbit smoke-test` verifies the tools and runs one tiny Vina
-  docking. CI builds the image and runs that test when its inputs change.
+  docking and one short energy minimization. CI builds the image and runs that
+  test when its inputs change.
+- The audited `md-run plan-grompp` and `grompp` steps now accept the
+  `cpu-fallback` profile. They bind and execute the native `gmx` path and
+  version recorded in the environment receipt; GPU profiles are unchanged and
+  still use the digest-pinned GROMACS image.
 - Environment reports and receipts now record `runtime_image` (image version,
   Git revision, conda and Python lock hashes) when run inside the image.
 - Fixed the recorded tool version for tools that print a banner rule first

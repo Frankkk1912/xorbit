@@ -94,12 +94,12 @@ docker run --rm -v "$PWD":/work xorbit:cpu \
   xorbit environment verify --profile cpu-fallback --output-dir environment
 ```
 
-`xorbit smoke-test` prints the tool versions, writes a ready `cpu-fallback` receipt and runs one tiny synthetic Vina docking through the audited runner. Inside the image, `environment_receipt.json` also records `report.runtime_image`: the image version, the Git revision it was built from, and the SHA256 of the exact conda and Python lock files, so a result can be traced back to the image that produced it. `xorbit image` prints the same record.
+`xorbit smoke-test` prints the tool versions, writes a ready `cpu-fallback` receipt, and runs one tiny synthetic Vina docking and one short GROMACS energy minimization through the audited runners. Inside the image, `environment_receipt.json` also records `report.runtime_image`: the image version, the Git revision it was built from, and the SHA256 of the exact conda and Python lock files, so a result can be traced back to the image that produced it. `xorbit image` prints the same record.
 
 Current limits:
 
 - The image is `linux/amd64` only; Apple Silicon runs it under emulation, which is slow. It is built locally and is not yet published to a registry.
-- It covers environment verification, Vina docking, complex analysis, ligand parameterization, the docking-to-MD handoff, trajectory analysis and plotting. The audited `grompp` and MD stage runner still require a GPU profile and the pinned GROMACS GPU image.
+- It covers environment verification, Vina docking, complex analysis, ligand parameterization, the docking-to-MD handoff, CPU MD (`grompp` and `mdrun` with the `gmx` recorded in the receipt), trajectory analysis and plotting. CPU MD is slow: keep it to short runs and use a GPU profile for production lengths.
 - GNINA (NVIDIA GPU), ChimeraX and PyMOL are not in the image.
 - The container runs as UID 1000. If your files belong to another user, add `--user "$(id -u):$(id -g)"`.
 

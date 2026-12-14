@@ -34,7 +34,7 @@ Commands (each forwards its arguments to one packaged skill script):
   md-plot           basic, advanced-fel, advanced-network, advanced-geometry, advanced-rdf
 
   image             print this image's version, revision and lock hashes
-  smoke-test        verify the tools and run one tiny Vina docking
+  smoke-test        verify the tools, then run one tiny Vina docking and one short EM
 
 Add --help after a command to see its own options, for example:
   xorbit environment verify --profile cpu-fallback --output-dir environment
