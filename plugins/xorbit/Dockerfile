@@ -62,14 +62,20 @@ ENV PATH=/opt/conda/bin:/opt/xorbit/bin:$PATH \
     XORBIT_IMAGE_METADATA=/opt/xorbit/image.json
 
 COPY pyproject.toml uv.lock /opt/xorbit/plugin/
+# The MCP server has its own lock and environment, so its dependencies never
+# touch the scientific Python runtime above.
+COPY mcp-server/pyproject.toml mcp-server/uv.lock /opt/xorbit/mcp-server/
 RUN cd /opt/xorbit/plugin \
     && uv sync --locked --no-install-project --link-mode copy \
+    && UV_PROJECT=/opt/xorbit/mcp-server UV_PROJECT_ENVIRONMENT=/opt/xorbit/mcp-venv \
+       uv sync --locked --no-install-project --link-mode copy \
     && rm -rf /tmp/uv-cache
 # The virtual environment is complete and read-only from here on.
 ENV UV_NO_SYNC=1 UV_OFFLINE=1
 
 COPY runtime-contract.json /opt/xorbit/plugin/
 COPY skills /opt/xorbit/plugin/skills
+COPY mcp-server/xorbit_mcp /opt/xorbit/mcp-server/xorbit_mcp
 COPY --chmod=0755 docker/xorbit docker/smoke-test.sh /opt/xorbit/bin/
 COPY docker/write-image-metadata.py /opt/xorbit/write-image-metadata.py
 RUN XORBIT_VERSION="${XORBIT_VERSION}" XORBIT_REVISION="${XORBIT_REVISION}" XORBIT_CREATED="${XORBIT_CREATED}" \

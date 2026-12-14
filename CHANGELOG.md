@@ -20,6 +20,10 @@ AI4S Workbench up to v0.1.0 and is XORBIT from then on.
   `container-gpu` profile for running inside it. Readiness needs the image
   metadata, a visible NVIDIA GPU and a GPU-enabled native `gmx`; docking and
   MD then use the receipt-bound native executables.
+- Added an MCP server to both images (`xorbit mcp`, source in
+  `plugins/xorbit/mcp-server` with its own lock). Twelve tools expose the
+  dispatcher's audited commands, background jobs, skill instructions and the
+  project folder to MCP clients; nothing is passed through a shell.
 - Environment reports and receipts now record `runtime_image` (image version,
   Git revision, conda and Python lock hashes) when run inside the image.
 - Fixed the recorded tool version for tools that print a banner rule first

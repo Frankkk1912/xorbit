@@ -117,4 +117,7 @@ print("mdrun:", " ".join(stage["command"]))
 sys.exit(0 if grompp["status"] == stage["status"] == "completed" else 1)
 PY
 
+echo "== MCP server =="
+xorbit mcp --self-check
+
 echo "XORBIT smoke test passed. Outputs: $OUT"

@@ -135,7 +135,7 @@ codex plugin add xorbit@<marketplace-alias>
 | `md-trajectory-analysis`         | 基础 QC 与由假说驱动的高级轨迹分析               |
 | `md-simulation-plotting`         | 发表级 QC、FEL、DCCM/network 与几何分析图        |
 
-XORBIT 不注册 MCP server。
+插件本身不注册 MCP server。Docker 镜像内置了一个可选的 MCP server（`xorbit mcp`），见 [Docker 运行环境](plugins/xorbit/README_CN.md#docker-运行环境实验性)。
 
 ## 项目结构（Project Structure）
 

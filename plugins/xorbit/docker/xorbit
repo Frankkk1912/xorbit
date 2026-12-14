@@ -34,6 +34,9 @@ Commands (each forwards its arguments to one packaged skill script):
   md-plot           basic, advanced-fel, advanced-network, advanced-geometry, advanced-rdf
 
   image             print this image's version, revision and lock hashes
+  commands          list the commands above with their scripts (tab-separated)
+  mcp               serve these commands to an MCP client over stdio
+                    (mcp --self-check starts it once and makes a test call)
   smoke-test        verify the tools, then run one tiny Vina docking and one short EM
 
 Add --help after a command to see its own options, for example:
@@ -52,6 +55,18 @@ image)
 smoke-test)
 	shift
 	exec /opt/xorbit/bin/smoke-test.sh "$@"
+	;;
+commands)
+	for name in $(printf '%s\n' "${!SCRIPTS[@]}" | sort); do
+		printf '%s\t%s\n' "$name" "${SCRIPTS[$name]}"
+	done
+	;;
+mcp)
+	# The MCP server has its own locked environment, separate from the
+	# scientific Python runtime that the skill scripts use.
+	export PYTHONPATH="/opt/xorbit/mcp-server${PYTHONPATH:+:$PYTHONPATH}"
+	shift
+	exec /opt/xorbit/mcp-venv/bin/python -m xorbit_mcp "$@"
 	;;
 *)
 	script="${SCRIPTS[$command]:-}"

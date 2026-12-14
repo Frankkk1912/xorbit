@@ -1,0 +1,11 @@
+[project]
+name = "xorbit-mcp"
+version = "0.1.0"
+description = "MCP server that exposes the XORBIT runtime image's audited commands to MCP clients."
+requires-python = ">=3.10,<3.13"
+dependencies = [
+  "mcp>=2.3,<3",
+]
+
+[tool.uv]
+package = false

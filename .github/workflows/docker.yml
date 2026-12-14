@@ -9,6 +9,7 @@ on:
       - "plugins/xorbit/pyproject.toml"
       - "plugins/xorbit/uv.lock"
       - "plugins/xorbit/skills/**"
+      - "plugins/xorbit/mcp-server/**"
       - ".github/workflows/docker.yml"
   workflow_dispatch:
 
@@ -34,5 +35,5 @@ jobs:
             --build-arg XORBIT_VERSION="$(node -p "require('./package.json').version")" \
             --build-arg XORBIT_REVISION="$GITHUB_SHA" \
             --build-arg XORBIT_CREATED="$(date -u +%FT%TZ)" .
-      - name: Smoke test (tools, receipt, tiny Vina docking)
+      - name: Smoke test (tools, receipt, tiny Vina docking, short EM, MCP server)
         run: docker run --rm xorbit:cpu xorbit smoke-test

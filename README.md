@@ -135,7 +135,7 @@ The plugin bundles these skills; matching public-safe sources also live under [`
 | `md-trajectory-analysis`         | Basic QC and hypothesis-driven advanced trajectory analysis             |
 | `md-simulation-plotting`         | Publication-grade QC, FEL, DCCM/network, and geometry plots             |
 
-XORBIT does not register an MCP server.
+The plugin itself does not register an MCP server. The Docker images ship an optional one (`xorbit mcp`); see [Docker runtime](plugins/xorbit/README.md#docker-runtime-experimental).
 
 ## Project Structure
 

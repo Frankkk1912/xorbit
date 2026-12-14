@@ -109,6 +109,23 @@ docker run --rm --gpus all -v "$PWD":/work xorbit:gpu \
   xorbit environment verify --profile container-gpu --output-dir environment
 ```
 
+**MCP server.** Both images also serve the same commands over the Model Context Protocol, so MCP clients that cannot run shell commands (for example Claude Desktop) can drive XORBIT. The server runs inside the container on stdio; the folder you mount at `/work` is the project. Replace `/path/to/project` below, and for the GPU image use `xorbit:gpu` and add `"--gpus", "all"` after `"run"`.
+
+```json
+{
+  "mcpServers": {
+    "xorbit": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-v", "/path/to/project:/work", "xorbit:cpu", "xorbit", "mcp"]
+    }
+  }
+}
+```
+
+In Claude Code the same server is `claude mcp add xorbit -- docker run -i --rm -v "$PWD":/work xorbit:cpu xorbit mcp`. `docker run --rm xorbit:cpu xorbit mcp --self-check` starts the server once and makes a test call.
+
+It offers twelve tools: `image_info`, `environment_verify`, `list_skills`, `read_skill`, `command_help`, `run_command`, `job_status`, `list_jobs`, `cancel_job`, `list_files`, `read_text_file` and `write_text_file`. `run_command` only accepts the commands of the `xorbit` dispatcher and passes arguments as a list, never through a shell, so the plan, review and receipt rules of the skills stay in force. File tools cannot leave the project folder. Long runs go in the background (`background=true`) and write their logs and exit code to `.xorbit/jobs/` in the project; they stop when the container stops, which with the configuration above is when the client closes the server.
+
 Current limits:
 
 - The images are `linux/amd64` only; Apple Silicon runs the CPU image under emulation, which is slow. They are built locally and are not yet published to a registry.

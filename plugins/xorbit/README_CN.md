@@ -109,6 +109,23 @@ docker run --rm --gpus all -v "$PWD":/work xorbit:gpu \
   xorbit environment verify --profile container-gpu --output-dir environment
 ```
 
+**MCP server。** 两个镜像还通过 Model Context Protocol 提供同一套命令，因此不能执行 shell 命令的 MCP 客户端（例如 Claude Desktop）也能驱动 XORBIT。server 在容器内以 stdio 方式运行，挂载到 `/work` 的文件夹就是项目目录。请替换下面的 `/path/to/project`；使用 GPU 镜像时改为 `xorbit:gpu`，并在 `"run"` 后加上 `"--gpus", "all"`。
+
+```json
+{
+  "mcpServers": {
+    "xorbit": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-v", "/path/to/project:/work", "xorbit:cpu", "xorbit", "mcp"]
+    }
+  }
+}
+```
+
+在 Claude Code 中，同一个 server 的添加命令是 `claude mcp add xorbit -- docker run -i --rm -v "$PWD":/work xorbit:cpu xorbit mcp`。`docker run --rm xorbit:cpu xorbit mcp --self-check` 会启动一次 server 并做一次测试调用。
+
+它提供 12 个工具：`image_info`、`environment_verify`、`list_skills`、`read_skill`、`command_help`、`run_command`、`job_status`、`list_jobs`、`cancel_job`、`list_files`、`read_text_file` 和 `write_text_file`。`run_command` 只接受 `xorbit` 分发器里的命令，参数以列表传递，绝不经过 shell，因此各 Skill 的 plan、审阅与凭证规则依然有效。文件工具不能离开项目目录。长时间任务请放到后台（`background=true`），日志和退出码写在项目内的 `.xorbit/jobs/`；容器停止时后台任务也会停止，按上面的配置，就是客户端关闭 server 的时候。
+
 当前限制：
 
 - 镜像仅支持 `linux/amd64`；Apple Silicon 需通过模拟运行 CPU 镜像，速度较慢。镜像目前需本地构建，尚未发布到镜像仓库。

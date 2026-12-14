@@ -32,6 +32,8 @@ const commands = [
   [process.execPath, ['--test', 'tests/*.test.mjs']],
   ...pythonSuites.map((skill) => ['uv', ['run', '--locked', 'python', '-m', 'unittest', 'discover', '-s', `skills/${skill}/tests`]]),
 ];
+// The MCP server is a separate uv project with its own lock.
+commands.push(['uv', ['run', '--locked', '--project', 'mcp-server', 'python', '-m', 'unittest', 'discover', '-s', 'mcp-server/tests']]);
 for (const [command, args] of commands) {
   const result = spawnSync(command, args, { cwd: root, env, stdio: 'inherit', shell: false });
   if (result.error) throw result.error;
