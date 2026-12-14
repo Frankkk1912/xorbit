@@ -129,7 +129,8 @@ def plot_tier1_qc(sys1_rmsd, sys2_rmsd, sys1_rmsf, sys2_rmsf,
         ax.plot(t2_sasa[w-1:], y2_sasa_sm, color=md_style.StyleConfig.SYS2_COLOR, lw=1.2, label=f"{sys2_label} (p={p_val:.2e} {stars})")
         
     ax.set_xlabel("Time (ns)")
-    ax.set_ylabel(r"SASA ($\AA^2$)")
+    # `gmx sasa` writes areas in nm^2, not angstrom^2.
+    ax.set_ylabel(r"SASA (nm$^2$)")
     ax.set_title("D. Solvent Accessible Surface Area", fontweight='bold', loc='left')
     ax.legend(loc='upper right', frameon=False)
     

@@ -24,6 +24,27 @@ AI4S Workbench up to v0.1.0 and is XORBIT from then on.
   `plugins/xorbit/mcp-server` with its own lock). Twelve tools expose the
   dispatcher's audited commands, background jobs, skill instructions and the
   project folder to MCP clients; nothing is passed through a shell.
+- `dock run` can derive the search box from a reference ligand with
+  `--autobox-ligand` (and `--autobox-padding`, default 4 A). The runner
+  computes the box itself, so a Vina fallback reuses it unchanged, and the
+  manifest records `search_box.basis` with the reference file's hash. A box
+  given as `--center`/`--size` is recorded as `explicit`.
+- `md-run plan-grompp` and `grompp` accept `--index`, hash-bound like every
+  other input, so a protein-ligand run can couple `Protein_LIG` against
+  `Water_and_ions` instead of leaving the ligand in the solvent bath.
+  `make_ndx` is reachable through the dispatcher.
+- Protein-ligand composition no longer hardcodes the ligand name `BNZ` or the
+  `amber99sb-ildn` force-field include; both are read from the supplied files.
+  It also rewrites include paths it flattened into the work directory (a
+  `pdb2gmx -i` path broke every POSRES stage) and wires acpype's
+  `posre_<name>.itp` to a `POSRES_LIG` switch so the ligand is restrained
+  during equilibration.
+- The MD skill's reference MDP decks now split the non-bonded settings by
+  force-field family (AMBER 1.0 nm; CHARMM36 1.2 nm with `vdw-modifier =
+  force-switch`) instead of giving one 1.2 nm deck for both, and show how to
+  build the coupling groups and restrain the ligand.
+- Plotting accepts the DSSP 4 states `gmx dssp` emits (`P` polyproline II and
+  `=` chain break) and labels SASA in nm^2, the unit `gmx sasa` writes.
 - Environment reports and receipts now record `runtime_image` (image version,
   Git revision, conda and Python lock hashes) when run inside the image.
 - Fixed the recorded tool version for tools that print a banner rule first

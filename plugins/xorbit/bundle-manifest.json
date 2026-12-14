@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-14T16:51:29.588Z",
+  "generated_at": "2026-12-14T16:54:07.101Z",
   "source_root": "source-skills",
   "bundles": [
     {
@@ -61,7 +61,7 @@
     {
       "source": "md-simulation-plotting",
       "destination": "skills/md-simulation-plotting",
-      "sha256": "78f1ffc423a4d541c808dbf3b5c5070b50f561ea3a15d39b4589971018d0312e"
+      "sha256": "366b9802f0f056d4dfbf0a68063a8caee7491d4aab7470ca3e7260395e2d8d5e"
     }
   ]
 }
