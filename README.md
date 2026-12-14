@@ -64,6 +64,8 @@ bash scripts/setup-wsl-workbench.sh \
 
 Use `--agent claude` for Claude Code. Review the generated checklist, configure only approved missing tools, and have the Agent run `molecular-modeling-environment` until the current `environment_receipt.json` reports `ready: true`; docking and MD stay blocked otherwise.
 
+No Windows 11 + WSL2 machine? Experimental Docker images (CPU, and NVIDIA GPU with GNINA) bundle Vina, GROMACS, Open Babel and acpype and record their own version and lock hashes in the environment receipt; see [Docker runtime](plugins/xorbit/README.md#docker-runtime-experimental).
+
 ## Installation
 
 After plugin installation, still run the WSL initialization above.
@@ -133,7 +135,7 @@ The plugin bundles these skills; matching public-safe sources also live under [`
 | `md-trajectory-analysis`         | Basic QC and hypothesis-driven advanced trajectory analysis             |
 | `md-simulation-plotting`         | Publication-grade QC, FEL, DCCM/network, and geometry plots             |
 
-XORBIT does not register an MCP server.
+The plugin itself does not register an MCP server. The Docker images ship an optional one (`xorbit mcp`); see [Docker runtime](plugins/xorbit/README.md#docker-runtime-experimental).
 
 ## Project Structure
 

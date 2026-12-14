@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Runs the GNINA release binary with the CUDA 12 / cuDNN 9 libraries it needs.
+set -euo pipefail
+export LD_LIBRARY_PATH="/opt/xorbit/gnina/cuda/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec /opt/xorbit/gnina/gnina.real "$@"

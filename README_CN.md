@@ -64,6 +64,8 @@ bash scripts/setup-wsl-workbench.sh \
 
 Claude Code 请改用 `--agent claude`。审阅生成的 checklist，只配置你批准的缺失工具，并让 Agent 运行 `molecular-modeling-environment`，直到当前 `environment_receipt.json` 显示 `ready: true`；否则对接与 MD 始终保持阻塞。
 
+没有 Windows 11 + WSL2 机器？实验性的 Docker 镜像（CPU 版，以及带 GNINA 的 NVIDIA GPU 版）内置 Vina、GROMACS、Open Babel 和 acpype，并把镜像版本与锁文件哈希写进环境凭证；见 [Docker 运行环境](plugins/xorbit/README_CN.md#docker-运行环境实验性)。
+
 ## 安装（Installation）
 
 安装插件后，仍需运行上面的 WSL 初始化。
@@ -133,7 +135,7 @@ codex plugin add xorbit@<marketplace-alias>
 | `md-trajectory-analysis`         | 基础 QC 与由假说驱动的高级轨迹分析               |
 | `md-simulation-plotting`         | 发表级 QC、FEL、DCCM/network 与几何分析图        |
 
-XORBIT 不注册 MCP server。
+插件本身不注册 MCP server。Docker 镜像内置了一个可选的 MCP server（`xorbit mcp`），见 [Docker 运行环境](plugins/xorbit/README_CN.md#docker-运行环境实验性)。
 
 ## 项目结构（Project Structure）
 

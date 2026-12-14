@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!docker/**
+!pyproject.toml
+!uv.lock
+!runtime-contract.json
+!skills/**
+!mcp-server/**
+**/__pycache__/
+**/tests/
+**/.venv/

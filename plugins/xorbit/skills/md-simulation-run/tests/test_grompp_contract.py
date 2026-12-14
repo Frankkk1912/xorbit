@@ -251,5 +251,124 @@ out.write_text('fake tpr output\\n')
             self.assertIn("planned fake grompp failure", Path(receipt["log"]["path"]).read_text())
 
 
+class CpuFallbackGromppTests(unittest.TestCase):
+    """cpu-fallback runs grompp with the native gmx that the receipt verified."""
+
+    def invoke(self, *args):
+        return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], text=True, capture_output=True, check=False)
+
+    def fixture(self, root: Path, profile: str = "cpu-fallback", native_gpu: str = "disabled", gpu_returncode: int = 1):
+        work = root / "work"
+        work.mkdir()
+        gmx = root / "receipt-gmx"
+        gmx.write_text(
+            f"""#!{sys.executable}
+import json, pathlib, sys
+args = sys.argv[1:]
+pathlib.Path('fake_gmx_command.json').write_text(json.dumps(sys.argv))
+pathlib.Path(args[args.index('-o') + 1]).write_text('fake tpr output\\n')
+"""
+        )
+        gmx.chmod(0o755)
+        receipt = root / "environment_receipt.json"
+        receipt.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.1",
+                    "artifact_type": "molecular_modeling_environment_receipt",
+                    "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                    "profile": profile,
+                    "ready": True,
+                    "report": {
+                        "tools": {"gmx": {"available": True, "path": str(gmx), "version": "GROMACS 2023.4"}},
+                        "native_gromacs": {"gpu_support": native_gpu, "enabled": native_gpu != "disabled"},
+                        "gpu": {"returncode": gpu_returncode},
+                    },
+                }
+            )
+        )
+        (work / "em.mdp").write_text("integrator = steep\n")
+        (work / "topol.top").write_text("[ system ]\nTest\n")
+        (work / "source.gro").write_text("source\n0\n1 1 1\n")
+        stage_plan = root / "em_stage_plan.json"
+        self.invoke("plan-stage", "--stage", "em", "--deffnm", "em", "--profile", profile, "--threads", "2", "--output", stage_plan)
+        manifest = root / "manifest.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "artifact_type": "md_run_manifest",
+                    "work_dir": str(work.resolve()),
+                    "duration_plan": {"profile": profile},
+                    "environment_receipt": {"path": str(receipt.resolve()), "ready": True},
+                    "stages": {},
+                }
+            )
+        )
+        inputs = ["--manifest", manifest, "--stage-plan", stage_plan, "--mdp", work / "em.mdp", "--topology", work / "topol.top", "--coordinate", work / "source.gro"]
+        return {"work": work, "gmx": gmx, "receipt": receipt, "inputs": inputs}
+
+    def test_plan_and_execution_bind_the_receipt_verified_native_gmx(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = self.fixture(root)
+            plan_path = root / "em_grompp_plan.json"
+            planned = self.invoke("plan-grompp", *fixture["inputs"], "--maxwarn", "0", "--output", plan_path)
+            self.assertEqual(planned.returncode, 0, planned.stderr)
+            plan = json.loads(plan_path.read_text())
+            self.assertEqual(plan["runtime"], {"gmx_path": str(fixture["gmx"].resolve()), "gmx_version": "GROMACS 2023.4"})
+            receipt_path = root / "em_grompp_receipt.json"
+            done = self.invoke("grompp", "--plan", plan_path, *fixture["inputs"], "--output", receipt_path)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            receipt = json.loads(receipt_path.read_text())
+            self.assertEqual(receipt["status"], "completed")
+            self.assertEqual(receipt["command"], [str(fixture["gmx"].resolve()), "grompp", "-f", "em.mdp", "-c", "source.gro", "-p", "topol.top", "-o", "em.tpr"])
+            self.assertEqual(receipt["gromacs_executable"], str(fixture["gmx"].resolve()))
+            self.assertEqual(receipt["gromacs_version"], "GROMACS 2023.4")
+            self.assertIsNone(receipt["gromacs_image_digest"])
+            self.assertEqual(receipt["artifacts"]["tpr"]["sha256"], digest(fixture["work"] / "em.tpr"))
+            self.assertEqual(json.loads((fixture["work"] / "fake_gmx_command.json").read_text())[1], "grompp")
+
+    def test_receipt_without_a_verified_gmx_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = self.fixture(root)
+            fixture["gmx"].unlink()
+            planned = self.invoke("plan-grompp", *fixture["inputs"], "--maxwarn", "0", "--output", root / "plan.json")
+            self.assertNotEqual(planned.returncode, 0)
+            self.assertIn("does not verify gmx", planned.stderr)
+
+    def test_container_gpu_binds_native_gmx_and_plans_gpu_nonbonded_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = self.fixture(root, profile="container-gpu", native_gpu="CUDA", gpu_returncode=0)
+            stage_plan = json.loads((root / "em_stage_plan.json").read_text())
+            self.assertEqual(stage_plan["command"][-2:], ["-nb", "gpu"])
+            plan_path = root / "em_grompp_plan.json"
+            planned = self.invoke("plan-grompp", *fixture["inputs"], "--maxwarn", "0", "--output", plan_path)
+            self.assertEqual(planned.returncode, 0, planned.stderr)
+            self.assertEqual(json.loads(plan_path.read_text())["runtime"]["gmx_path"], str(fixture["gmx"].resolve()))
+            done = self.invoke("grompp", "--plan", plan_path, *fixture["inputs"], "--output", root / "receipt.json")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(json.loads((root / "receipt.json").read_text())["command"][0], str(fixture["gmx"].resolve()))
+
+    def test_container_gpu_receipt_must_prove_gpu_gromacs_and_a_visible_gpu(self):
+        for kwargs, expected in (({"native_gpu": "disabled", "gpu_returncode": 0}, "GPU-enabled native GROMACS"), ({"native_gpu": "CUDA", "gpu_returncode": 1}, "visible NVIDIA GPU")):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                fixture = self.fixture(root, profile="container-gpu", **kwargs)
+                planned = self.invoke("plan-grompp", *fixture["inputs"], "--maxwarn", "0", "--output", root / "plan.json")
+                self.assertNotEqual(planned.returncode, 0)
+                self.assertIn(expected, planned.stderr)
+
+    def test_remote_profile_is_still_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = self.fixture(root, profile="linux-ssh")
+            planned = self.invoke("plan-grompp", *fixture["inputs"], "--maxwarn", "0", "--output", root / "plan.json")
+            self.assertNotEqual(planned.returncode, 0)
+            self.assertIn("requires a GPU profile", planned.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

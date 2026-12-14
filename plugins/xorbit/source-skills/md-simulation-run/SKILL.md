@@ -52,13 +52,19 @@ nonzero value also requires `--warning-rationale`.
 The grompp plan hash-binds the manifest, valid mdrun stage plan, MDP, topology,
 source/predecessor coordinate, optional restraint reference, environment
 receipt, receipt profile and image digest, output prefix, and exact allowlisted
-`gmx grompp` argument vector. `grompp` revalidates every binding, mounts only the
-manifest work directory, and executes through the receipt's absolute Docker
-path with its immutable GPU image digest. It writes a separate grompp receipt,
-command, return code, stdout/stderr log, and successful TPR hash. A nonzero
-GROMACS return code still produces a failed receipt and causes a nonzero CLI
-exit. It never substitutes host `gmx`. Review each plan before executing it;
-neither preprocessing nor `mdrun` starts automatically.
+`gmx grompp` argument vector. For GPU profiles `grompp` revalidates every
+binding, mounts only the manifest work directory, and executes through the
+receipt's absolute Docker path with its immutable GPU image digest; it never
+substitutes host `gmx`. For `cpu-fallback` (for example inside the XORBIT CPU
+runtime image) and `container-gpu` (inside the XORBIT GPU runtime image) the
+plan instead binds the absolute path and version of the native `gmx` that the
+environment receipt verified, and `grompp` and `run` execute exactly that file
+rather than a `gmx` found through `PATH`. A `container-gpu` receipt must also
+show a visible NVIDIA GPU and a `gmx` built with GPU support, and its `mdrun`
+plans use `-nb gpu`. `linux-ssh` is not accepted. It writes a separate grompp receipt, command, return code,
+stdout/stderr log, and successful TPR hash. A nonzero GROMACS return code still
+produces a failed receipt and causes a nonzero CLI exit. Review each plan
+before executing it; neither preprocessing nor `mdrun` starts automatically.
 
 `prepare` rejects a ligand handoff without validated parameterization and
 topology evidence or a missing duration plan. It also recomputes protected

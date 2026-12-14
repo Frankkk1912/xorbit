@@ -78,6 +78,61 @@ node scripts/verify-plugin.mjs
 
 Then run the appropriate initializer from the same directory, review its generated checklist, configure only the missing tools you approve, and use `molecular-modeling-environment` to verify readiness before docking or MD.
 
+### Docker runtime (experimental)
+
+A second route runs the scientific tools from one container image instead of installing them one by one. It works on Linux, macOS and Windows hosts with Docker (BuildKit/buildx is required to build), and is the only route on hosts that are not Windows 11 + WSL2. The CPU image holds AutoDock Vina, GROMACS, Open Babel, acpype (AmberTools), DSSP and gmx_MMPBSA at pinned versions, the locked Python runtime, and the packaged skill scripts behind one `xorbit` command.
+
+```bash
+cd xorbit/plugins/xorbit
+docker build -t xorbit:cpu \
+  --build-arg XORBIT_VERSION="$(node -p "require('./package.json').version")" \
+  --build-arg XORBIT_REVISION="$(git rev-parse HEAD)" \
+  --build-arg XORBIT_CREATED="$(date -u +%FT%TZ)" .
+
+docker run --rm xorbit:cpu xorbit smoke-test
+docker run --rm -v "$PWD":/work xorbit:cpu \
+  xorbit environment verify --profile cpu-fallback --output-dir environment
+```
+
+`xorbit smoke-test` prints the tool versions, writes a ready `cpu-fallback` receipt, and runs one tiny synthetic Vina docking and one short GROMACS energy minimization through the audited runners. Inside the image, `environment_receipt.json` also records `report.runtime_image`: the image version, the Git revision it was built from, and the SHA256 of the exact conda and Python lock files, so a result can be traced back to the image that produced it. `xorbit image` prints the same record.
+
+**GPU image (NVIDIA).** `XORBIT_VARIANT=gpu` builds the same image with the CUDA build of GROMACS and adds GNINA 1.3.3 (the checksum-pinned release binary with its CUDA 12 / cuDNN 9 libraries). The host needs an NVIDIA driver and the NVIDIA Container Toolkit. Inside it, use the `container-gpu` profile: readiness requires the image metadata, a visible GPU and a GPU-enabled `gmx`; docking, `grompp` and `mdrun` then run the native executables recorded in the receipt, with no Docker-in-Docker and no separate GROMACS image.
+
+```bash
+docker build -t xorbit:gpu --build-arg XORBIT_VARIANT=gpu \
+  --build-arg XORBIT_VERSION="$(node -p "require('./package.json').version")" \
+  --build-arg XORBIT_REVISION="$(git rev-parse HEAD)" \
+  --build-arg XORBIT_CREATED="$(date -u +%FT%TZ)" .
+
+docker run --rm --gpus all xorbit:gpu xorbit smoke-test
+docker run --rm --gpus all -v "$PWD":/work xorbit:gpu \
+  xorbit environment verify --profile container-gpu --output-dir environment
+```
+
+**MCP server.** Both images also serve the same commands over the Model Context Protocol, so MCP clients that cannot run shell commands (for example Claude Desktop) can drive XORBIT. The server runs inside the container on stdio; the folder you mount at `/work` is the project. Replace `/path/to/project` below, and for the GPU image use `xorbit:gpu` and add `"--gpus", "all"` after `"run"`.
+
+```json
+{
+  "mcpServers": {
+    "xorbit": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-v", "/path/to/project:/work", "xorbit:cpu", "xorbit", "mcp"]
+    }
+  }
+}
+```
+
+In Claude Code the same server is `claude mcp add xorbit -- docker run -i --rm -v "$PWD":/work xorbit:cpu xorbit mcp`. `docker run --rm xorbit:cpu xorbit mcp --self-check` starts the server once and makes a test call.
+
+It offers twelve tools: `image_info`, `environment_verify`, `list_skills`, `read_skill`, `command_help`, `run_command`, `job_status`, `list_jobs`, `cancel_job`, `list_files`, `read_text_file` and `write_text_file`. `run_command` only accepts the commands of the `xorbit` dispatcher and passes arguments as a list, never through a shell, so the plan, review and receipt rules of the skills stay in force. File tools cannot leave the project folder. Long runs go in the background (`background=true`) and write their logs and exit code to `.xorbit/jobs/` in the project; they stop when the container stops, which with the configuration above is when the client closes the server.
+
+Current limits:
+
+- The images are `linux/amd64` only; Apple Silicon runs the CPU image under emulation, which is slow. They are built locally and are not yet published to a registry.
+- It covers environment verification, Vina docking, complex analysis, ligand parameterization, the docking-to-MD handoff, CPU MD (`grompp` and `mdrun` with the `gmx` recorded in the receipt), trajectory analysis and plotting. CPU MD is slow: keep it to short runs and use a GPU profile for production lengths.
+- GNINA is only in the GPU image. ChimeraX and PyMOL are in neither.
+- The container runs as UID 1000. If your files belong to another user, add `--user "$(id -u):$(id -g)"`.
+
 ## Installation
 
 ### Codex CLI

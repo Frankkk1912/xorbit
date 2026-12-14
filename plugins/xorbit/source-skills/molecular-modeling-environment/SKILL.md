@@ -38,7 +38,11 @@ uv run scripts/molecular_modeling_environment.py host-recheck \
 ## Utility Scripts
 
 `molecular_modeling_environment.py` writes JSON artifacts and short status
-messages only. Profiles are `wsl2-gpu`, `linux-gpu`, `linux-ssh`, and
+messages only. Profiles are `wsl2-gpu`, `linux-gpu`, `linux-ssh`,
+`cpu-fallback`, and `container-gpu`. Use `container-gpu` only inside the XORBIT
+GPU runtime image started with GPU access: it requires the image metadata, a
+visible NVIDIA GPU, and a native `gmx` built with GPU support, and it does not
+use Docker or the separate GROMACS GPU image. Inside the CPU runtime image use
 `cpu-fallback`.
 
 - `audit --profile PROFILE --output-dir DIR`: inventory host, GPU, containers,

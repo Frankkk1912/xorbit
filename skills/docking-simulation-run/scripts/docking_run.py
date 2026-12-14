@@ -360,7 +360,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
     run = sub.add_parser("run")
     run.add_argument("--backend", choices=("auto", "gnina", "vina"), required=True)
-    run.add_argument("--profile", choices=("wsl2-gpu", "linux-gpu", "cpu-fallback"), required=True)
+    run.add_argument("--profile", choices=("wsl2-gpu", "linux-gpu", "cpu-fallback", "container-gpu"), required=True)
     run.add_argument("--receptor", required=True)
     run.add_argument("--ligand", required=True)
     run.add_argument("--center", required=True)

@@ -16,6 +16,81 @@ ENVIRONMENT = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ENVIRONMENT)
 
 
+class RuntimeImageTests(unittest.TestCase):
+    def test_no_image_is_assumed_outside_the_runtime_image(self):
+        with mock.patch.dict(ENVIRONMENT.os.environ, {}, clear=False):
+            ENVIRONMENT.os.environ.pop("XORBIT_IMAGE_METADATA", None)
+            self.assertEqual(ENVIRONMENT.runtime_image(), {"detected": False, "metadata_path": None})
+
+    def test_image_metadata_is_copied_into_the_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "image.json"
+            path.write_text(json.dumps({"artifact_type": "xorbit_runtime_image", "name": "xorbit-cpu", "version": "0.3.0", "revision": "abc123", "created": "2026-12-14T00:00:00Z", "conda_lock": {"sha256": "c" * 64}, "python_lock": {"sha256": "d" * 64}, "extra": "ignored"}))
+            with mock.patch.dict(ENVIRONMENT.os.environ, {"XORBIT_IMAGE_METADATA": str(path)}):
+                record = ENVIRONMENT.runtime_image()
+                report = ENVIRONMENT.audit("cpu-fallback")
+        self.assertTrue(record["detected"])
+        self.assertEqual(record["version"], "0.3.0")
+        self.assertEqual(record["revision"], "abc123")
+        self.assertEqual(record["conda_lock"], {"sha256": "c" * 64})
+        self.assertNotIn("extra", record)
+        self.assertEqual(report["runtime_image"]["name"], "xorbit-cpu")
+
+    def test_unreadable_or_foreign_metadata_is_not_trusted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            foreign = Path(tmp) / "image.json"
+            foreign.write_text(json.dumps({"artifact_type": "something_else", "version": "9"}))
+            for location in (str(foreign), str(Path(tmp) / "missing.json")):
+                with mock.patch.dict(ENVIRONMENT.os.environ, {"XORBIT_IMAGE_METADATA": location}):
+                    record = ENVIRONMENT.runtime_image()
+                self.assertFalse(record["detected"])
+                self.assertIn("error", record)
+                self.assertNotIn("version", record)
+
+
+class CommandVersionTests(unittest.TestCase):
+    def test_banner_rules_are_not_recorded_as_the_version(self):
+        banner = "=" * 20 + "\n| ACPYPE: AnteChamber PYthon Parser interfacE v. 2023.10.27 |\n" + "=" * 20 + "\n"
+        completed = subprocess.CompletedProcess(["acpype", "--version"], 0, stdout=banner, stderr="")
+        with mock.patch.object(ENVIRONMENT.subprocess, "run", return_value=completed):
+            record = ENVIRONMENT.command_version("acpype", "/opt/conda/bin/acpype")
+        self.assertEqual(record["version"], "| ACPYPE: AnteChamber PYthon Parser interfacE v. 2023.10.27 |")
+
+
+class ContainerGpuProfileTests(unittest.TestCase):
+    def report(self, *, image=True, gpu=0, gmx=True, gpu_support="CUDA"):
+        return {
+            "tools": {"uv": {"available": True}, "gmx": {"available": gmx}},
+            "host": {"wsl": False},
+            "runtime_image": {"detected": image},
+            "gpu": {"returncode": gpu},
+            "native_gromacs": {"gpu_support": gpu_support, "enabled": gpu_support not in (None, "disabled")},
+        }
+
+    def test_ready_needs_image_visible_gpu_and_gpu_enabled_gmx(self):
+        self.assertEqual(ENVIRONMENT.readiness(self.report(), "container-gpu"), (True, []))
+
+    def test_each_missing_requirement_blocks_readiness(self):
+        cases = {
+            "XORBIT GPU runtime image": self.report(image=False),
+            "not visible": self.report(gpu=1),
+            "GROMACS is unavailable": self.report(gmx=False),
+            "without GPU support": self.report(gpu_support="disabled"),
+        }
+        for expected, report in cases.items():
+            ready, warnings = ENVIRONMENT.readiness(report, "container-gpu")
+            self.assertFalse(ready, expected)
+            self.assertTrue(any(expected in warning for warning in warnings), (expected, warnings))
+
+    def test_native_gromacs_gpu_support_is_read_from_the_gmx_banner(self):
+        for banner, expected in (("GPU support:        CUDA\n", ("CUDA", True)), ("GPU support:        disabled\n", ("disabled", False)), ("no such line\n", (None, False))):
+            completed = subprocess.CompletedProcess(["gmx", "--version"], 0, stdout="GROMACS version:    2023.4\n" + banner, stderr="")
+            with mock.patch.object(ENVIRONMENT.subprocess, "run", return_value=completed):
+                record = ENVIRONMENT.native_gromacs_gpu("/opt/conda/bin/gmx")
+            self.assertEqual((record["gpu_support"], record["enabled"]), expected)
+        self.assertEqual(ENVIRONMENT.native_gromacs_gpu(None), {"executable": None, "gpu_support": None, "enabled": False})
+
+
 class EnvironmentCliTests(unittest.TestCase):
     def test_audit_and_plan_write_structured_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:

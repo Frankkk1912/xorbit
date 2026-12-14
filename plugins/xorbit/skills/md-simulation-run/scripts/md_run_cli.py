@@ -12,7 +12,13 @@ import sys
 import time
 from pathlib import Path
 
+# GPU_PROFILES run GROMACS in the digest-pinned GPU image through Docker.
 GPU_PROFILES = {"wsl2-gpu", "linux-gpu"}
+# NATIVE_PROFILES run the gmx executable that the environment receipt verified.
+# container-gpu is the XORBIT GPU runtime image, whose native gmx uses the GPU.
+NATIVE_PROFILES = {"cpu-fallback", "container-gpu"}
+GPU_ACCELERATED_PROFILES = GPU_PROFILES | {"container-gpu"}
+ALL_PROFILES = ("cpu-fallback", "wsl2-gpu", "linux-gpu", "linux-ssh", "container-gpu")
 STAGE_ORDER = ("em", "nvt", "npt", "md_prod")
 STAGE_PREDECESSOR = {"em": None, "nvt": "em", "npt": "nvt", "md_prod": "npt"}
 
@@ -31,11 +37,11 @@ def hashf(path: Path) -> str: return hashlib.sha256(path.read_bytes()).hexdigest
 def plan_hash(plan: dict) -> str: return hashlib.sha256(json.dumps({key: value for key, value in plan.items() if key != "plan_sha256"}, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 def build_stage_plan(stage: str, deffnm: str, profile: str, threads: int, resume: bool) -> dict:
     if stage not in STAGE_ORDER: raise MDError("Unsupported MD stage.")
-    if profile not in {"cpu-fallback", "wsl2-gpu", "linux-gpu", "linux-ssh"}: raise MDError("Unsupported MD profile.")
+    if profile not in ALL_PROFILES: raise MDError("Unsupported MD profile.")
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]*", deffnm): raise MDError("--deffnm must be a safe GROMACS output prefix.")
     if threads <= 0: raise MDError("--threads must be positive.")
     command = ["gmx", "mdrun", "-deffnm", deffnm, "-ntmpi", "1", "-ntomp", str(threads)]
-    if profile in GPU_PROFILES: command.extend(["-nb", "gpu"])
+    if profile in GPU_ACCELERATED_PROFILES: command.extend(["-nb", "gpu"])
     if resume: command.extend(["-cpi", f"{deffnm}.cpt"])
     # GROMACS writes checkpoints on its checkpoint interval; short EM runs can
     # complete successfully before producing one. A checkpoint is therefore not
@@ -87,6 +93,13 @@ def validate_receipt(receipt: dict, profile: str) -> None:
         if not container_verified: raise MDError("Environment receipt does not verify the pinned GROMACS container.")
     elif not report["tools"].get("gmx", {}).get("available"):
         raise MDError("Environment receipt does not verify GROMACS.")
+    if profile == "container-gpu":
+        native = report.get("native_gromacs")
+        gpu = report.get("gpu")
+        if not isinstance(native, dict) or native.get("enabled") is not True:
+            raise MDError("Environment receipt does not verify a GPU-enabled native GROMACS.")
+        if not isinstance(gpu, dict) or gpu.get("returncode") != 0:
+            raise MDError("Environment receipt does not verify a visible NVIDIA GPU.")
 
 
 def receipt_executable(receipt: dict, tool: str) -> str:
@@ -112,6 +125,21 @@ def gromacs_command(receipt: dict, work_dir: Path, gmx_args: list[str]) -> list[
     if container.get("available") is not True or not isinstance(digest, str) or "@sha256:" not in digest:
         raise MDError("Environment receipt does not contain a verified GROMACS container digest.")
     return [receipt_executable(receipt, "docker"), "run", "--rm", "--gpus", "all", "-v", f"{work_dir.resolve()}:/work", "-w", "/work", digest, "gmx", *gmx_args[1:]]
+
+
+def grompp_runtime(receipt: dict, profile: str) -> dict:
+    """Return the receipt-bound GROMACS runtime that a grompp plan is tied to.
+
+    GPU profiles use the pinned GROMACS image through Docker. cpu-fallback uses
+    the native gmx executable that the receipt verified, which is how the
+    XORBIT CPU runtime image runs.
+    """
+    if profile in GPU_PROFILES:
+        container = receipt.get("report", {}).get("gromacs_container", {})
+        return {"docker_path": receipt_executable(receipt, "docker"), "gromacs_image_digest": container.get("digest") if isinstance(container, dict) else None}
+    if profile in NATIVE_PROFILES:
+        return {"gmx_path": receipt_executable(receipt, "gmx"), "gmx_version": receipt.get("report", {}).get("tools", {}).get("gmx", {}).get("version")}
+    raise MDError("Audited grompp requires a GPU profile with the pinned GROMACS Docker container, or cpu-fallback or container-gpu with a receipt-verified native gmx.")
 
 
 def require_file(path: Path, label: str) -> Path:
@@ -182,8 +210,8 @@ def build_grompp_plan(args: argparse.Namespace) -> dict:
     stage_plan = read_stage_plan(stage_plan_path)
     stage = stage_plan["stage"]
     profile = stage_plan["profile"]
-    if profile not in GPU_PROFILES:
-        raise MDError("Audited grompp currently requires a GPU profile and the pinned GROMACS Docker container.")
+    if profile not in GPU_PROFILES and profile not in NATIVE_PROFILES:
+        raise MDError("Audited grompp requires a GPU profile with the pinned GROMACS Docker container, or cpu-fallback or container-gpu with a receipt-verified native gmx.")
     if profile != manifest.get("duration_plan", {}).get("profile"):
         raise MDError("Stage plan profile does not match the prepared MD manifest.")
     mdp = require_file(args.mdp, "MDP input")
@@ -219,9 +247,7 @@ def build_grompp_plan(args: argparse.Namespace) -> dict:
     receipt_path = require_file(Path(receipt_value), "environment receipt")
     receipt = load(receipt_path)
     validate_receipt(receipt, profile)
-    docker_path = receipt_executable(receipt, "docker")
-    container = receipt.get("report", {}).get("gromacs_container", {})
-    image_digest = container.get("digest")
+    runtime = grompp_runtime(receipt, profile)
     command = ["gmx", "grompp", "-f", mdp_rel, "-c", coordinate_rel, "-p", topology_rel, "-o", f"{stage_plan['deffnm']}.tpr"]
     if reference_rel is not None:
         command.extend(["-r", reference_rel])
@@ -244,7 +270,7 @@ def build_grompp_plan(args: argparse.Namespace) -> dict:
             "reference": reference,
             "environment_receipt": file_reference(receipt_path),
         },
-        "runtime": {"docker_path": docker_path, "gromacs_image_digest": image_digest},
+        "runtime": runtime,
         "parameters": {"maxwarn": args.maxwarn, "warning_rationale": args.warning_rationale},
         "output": {"path": str((work / f"{stage_plan['deffnm']}.tpr").resolve()), "deffnm": stage_plan["deffnm"]},
         "command": command,
@@ -293,8 +319,8 @@ def execute_grompp(args: argparse.Namespace) -> dict:
     stage_plan = read_stage_plan(args.stage_plan)
     if stage_plan.get("stage") != plan.get("stage") or stage_plan.get("deffnm") != plan.get("deffnm") or stage_plan.get("profile") != plan.get("profile"):
         raise MDError("Stage plan fields do not match the grompp plan.")
-    if plan.get("profile") not in GPU_PROFILES:
-        raise MDError("Grompp execution requires a GPU profile and the pinned GROMACS Docker container.")
+    if plan.get("profile") not in GPU_PROFILES and plan.get("profile") not in NATIVE_PROFILES:
+        raise MDError("Grompp execution requires a GPU profile with the pinned GROMACS Docker container, or cpu-fallback or container-gpu with a receipt-verified native gmx.")
     expected_output = {"path": str((work / f"{plan['deffnm']}.tpr").resolve()), "deffnm": plan["deffnm"]}
     if plan.get("output") != expected_output:
         raise MDError("Grompp output binding does not match the structured plan.")
@@ -319,10 +345,11 @@ def execute_grompp(args: argparse.Namespace) -> dict:
         raise MDError("Environment receipt hash changed after grompp planning.")
     receipt = load(receipt_path)
     validate_receipt(receipt, plan["profile"])
-    docker_path = receipt_executable(receipt, "docker")
-    container = receipt.get("report", {}).get("gromacs_container", {})
-    if docker_path != plan.get("runtime", {}).get("docker_path") or container.get("digest") != plan.get("runtime", {}).get("gromacs_image_digest"):
-        raise MDError("Receipt-bound Docker path or GROMACS image digest changed after planning.")
+    runtime = grompp_runtime(receipt, plan["profile"])
+    if runtime != plan.get("runtime"):
+        if plan["profile"] in GPU_PROFILES:
+            raise MDError("Receipt-bound Docker path or GROMACS image digest changed after planning.")
+        raise MDError("Receipt-bound native gmx path or version changed after planning.")
     expected_command = ["gmx", "grompp", "-f", work_relative(args.mdp, work, "MDP input"), "-c", work_relative(coordinate, work, "grompp coordinate input"), "-p", work_relative(args.topology, work, "topology input"), "-o", f"{plan['deffnm']}.tpr"]
     if args.reference is not None:
         if plan["stage"] not in {"nvt", "npt"} or not mdp_has_position_restraints(args.mdp):
@@ -344,11 +371,14 @@ def execute_grompp(args: argparse.Namespace) -> dict:
         raise MDError("Grompp receipt output must not overwrite a plan, input, TPR, or log.")
     if tpr.exists():
         tpr.unlink()
-    command = gromacs_command(receipt, work, expected_command)
+    if plan["profile"] in GPU_PROFILES:
+        command = gromacs_command(receipt, work, expected_command)
+    else:
+        command = [runtime["gmx_path"], *expected_command[1:]]
     try:
         result = subprocess.run(command, cwd=work, text=True, capture_output=True, check=False)
     except OSError as exc:
-        result = subprocess.CompletedProcess(command, 127, "", f"Cannot execute receipt-bound Docker: {exc}")
+        result = subprocess.CompletedProcess(command, 127, "", f"Cannot execute receipt-bound GROMACS: {exc}")
     log.write_text(result.stdout + "\n--- STDERR ---\n" + result.stderr, encoding="utf-8")
     completed = result.returncode == 0 and tpr.is_file() and tpr.stat().st_size > 0
     status_value = "completed" if completed else "failed" if result.returncode else "incomplete"
@@ -361,7 +391,9 @@ def execute_grompp(args: argparse.Namespace) -> dict:
         "deffnm": plan["deffnm"],
         "plan": file_reference(plan_path),
         "profile": plan["profile"],
-        "gromacs_image_digest": container.get("digest"),
+        "gromacs_image_digest": runtime.get("gromacs_image_digest"),
+        "gromacs_executable": runtime.get("gmx_path"),
+        "gromacs_version": runtime.get("gmx_version"),
         "command": command,
         "returncode": result.returncode,
         "log": file_reference(log),
@@ -462,8 +494,8 @@ def execute(args: argparse.Namespace) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__); sub = parser.add_subparsers(dest="command_name", required=True)
-    p = sub.add_parser("plan-duration"); p.add_argument("--profile", choices=("cpu-fallback", "wsl2-gpu", "linux-gpu", "linux-ssh"), required=True); p.add_argument("--system-mass-kda", type=float, required=True); p.add_argument("--atom-count", type=int, required=True); p.add_argument("--duration-ns", type=float); p.add_argument("--confirm-long-cpu", action="store_true"); p.add_argument("--output", type=Path, required=True)
-    p = sub.add_parser("plan-stage"); p.add_argument("--stage", choices=STAGE_ORDER, required=True); p.add_argument("--deffnm", required=True); p.add_argument("--profile", choices=("cpu-fallback", "wsl2-gpu", "linux-gpu", "linux-ssh"), required=True); p.add_argument("--threads", type=int, required=True); p.add_argument("--resume", action="store_true"); p.add_argument("--output", type=Path, required=True)
+    p = sub.add_parser("plan-duration"); p.add_argument("--profile", choices=ALL_PROFILES, required=True); p.add_argument("--system-mass-kda", type=float, required=True); p.add_argument("--atom-count", type=int, required=True); p.add_argument("--duration-ns", type=float); p.add_argument("--confirm-long-cpu", action="store_true"); p.add_argument("--output", type=Path, required=True)
+    p = sub.add_parser("plan-stage"); p.add_argument("--stage", choices=STAGE_ORDER, required=True); p.add_argument("--deffnm", required=True); p.add_argument("--profile", choices=ALL_PROFILES, required=True); p.add_argument("--threads", type=int, required=True); p.add_argument("--resume", action="store_true"); p.add_argument("--output", type=Path, required=True)
     for name in ("status", "watch"):
         p = sub.add_parser(name); p.add_argument("--manifest", type=Path, required=True); p.add_argument("--log", type=Path, required=True); p.add_argument("--total-steps", type=int, required=True); p.add_argument("--stale-after-minutes", type=float, default=180.0); p.add_argument("--output", type=Path, required=True)
         if name == "watch": p.add_argument("--interval-minutes", type=float, required=True); p.add_argument("--iterations", type=int, required=True)

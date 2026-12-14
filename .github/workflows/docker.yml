@@ -1,0 +1,39 @@
+name: XORBIT Docker image
+
+on:
+  pull_request:
+    paths:
+      - "plugins/xorbit/Dockerfile"
+      - "plugins/xorbit/.dockerignore"
+      - "plugins/xorbit/docker/**"
+      - "plugins/xorbit/pyproject.toml"
+      - "plugins/xorbit/uv.lock"
+      - "plugins/xorbit/skills/**"
+      - "plugins/xorbit/mcp-server/**"
+      - ".github/workflows/docker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cpu-image:
+    name: cpu-image
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: plugins/xorbit
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the CPU runtime image
+        run: |
+          docker build -t xorbit:cpu \
+            --build-arg XORBIT_VERSION="$(node -p "require('./package.json').version")" \
+            --build-arg XORBIT_REVISION="$GITHUB_SHA" \
+            --build-arg XORBIT_CREATED="$(date -u +%FT%TZ)" .
+      - name: Smoke test (tools, receipt, tiny Vina docking, short EM, MCP server)
+        run: docker run --rm xorbit:cpu xorbit smoke-test

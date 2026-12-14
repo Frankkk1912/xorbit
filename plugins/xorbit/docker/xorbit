@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Short names for the packaged XORBIT skill scripts inside the runtime image.
+set -euo pipefail
+
+SKILLS="${XORBIT_SKILLS_DIR:-/opt/xorbit/plugin/skills}"
+
+declare -A SCRIPTS=(
+	[environment]="molecular-modeling-environment/scripts/molecular_modeling_environment.py"
+	[docking-project]="docking-project-manager/scripts/docking_project.py"
+	[dock]="docking-simulation-run/scripts/docking_run.py"
+	[complex-analysis]="docking-complex-analysis/scripts/analyze_docking_complex.py"
+	[visualize]="docking-visualization/scripts/generate_visualization_scene.py"
+	[ligand-params]="ligand-parameterization/scripts/ligand_parameterization.py"
+	[handoff]="docking-to-md-handoff/scripts/docking_to_md_handoff.py"
+	[md-run]="md-simulation-run/scripts/md_run_cli.py"
+	[md-analyze]="md-trajectory-analysis/scripts/md_analyze_cli.py"
+	[md-plot]="md-simulation-plotting/scripts/md_plot_cli.py"
+)
+
+usage() {
+	cat <<'USAGE'
+Usage: xorbit <command> [arguments...]
+
+Commands (each forwards its arguments to one packaged skill script):
+  environment       audit, verify, onboard, plan, bootstrap
+  docking-project   init, decision, report
+  dock              run
+  complex-analysis  pli, ppi
+  visualize         template, infer, generate
+  ligand-params     detect, plan, run, finalize
+  handoff           create, validate
+  md-run            plan-duration, plan-stage, prepare, plan-grompp, grompp, run, ...
+  md-analyze        basic, advanced-fel, advanced-network, advanced-mmpbsa
+  md-plot           basic, advanced-fel, advanced-network, advanced-geometry, advanced-rdf
+
+  image             print this image's version, revision and lock hashes
+  commands          list the commands above with their scripts (tab-separated)
+  mcp               serve these commands to an MCP client over stdio
+                    (mcp --self-check starts it once and makes a test call)
+  smoke-test        verify the tools, then run one tiny Vina docking and one short EM
+
+Add --help after a command to see its own options, for example:
+  xorbit environment verify --profile cpu-fallback --output-dir environment
+USAGE
+}
+
+command="${1:-}"
+case "$command" in
+"" | -h | --help | help)
+	usage
+	;;
+image)
+	cat "${XORBIT_IMAGE_METADATA:-/opt/xorbit/image.json}"
+	;;
+smoke-test)
+	shift
+	exec /opt/xorbit/bin/smoke-test.sh "$@"
+	;;
+commands)
+	for name in $(printf '%s\n' "${!SCRIPTS[@]}" | sort); do
+		printf '%s\t%s\n' "$name" "${SCRIPTS[$name]}"
+	done
+	;;
+mcp)
+	# The MCP server has its own locked environment, separate from the
+	# scientific Python runtime that the skill scripts use.
+	export PYTHONPATH="/opt/xorbit/mcp-server${PYTHONPATH:+:$PYTHONPATH}"
+	shift
+	exec /opt/xorbit/mcp-venv/bin/python -m xorbit_mcp "$@"
+	;;
+*)
+	script="${SCRIPTS[$command]:-}"
+	if [[ -z "$script" ]]; then
+		printf 'Error: unknown command: %s\n\n' "$command" >&2
+		usage >&2
+		exit 2
+	fi
+	shift
+	exec uv run "$SKILLS/$script" "$@"
+	;;
+esac
