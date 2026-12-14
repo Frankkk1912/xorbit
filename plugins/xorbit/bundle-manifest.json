@@ -1,12 +1,12 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-10T14:02:16.379Z",
+  "generated_at": "2026-12-14T12:59:23.696Z",
   "source_root": "source-skills",
   "bundles": [
     {
       "source": "molecular-modeling-environment",
       "destination": "skills/molecular-modeling-environment",
-      "sha256": "b0a7ff576e47656ec55f2237113f644021141498af47cd828ad39f1712a3e390"
+      "sha256": "10ce01bf552dc5291e6fa54458dff57121fcceacd44105358eedf62eadeb973e"
     },
     {
       "source": "molecular-geometry-common",

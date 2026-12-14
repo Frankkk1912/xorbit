@@ -64,6 +64,8 @@ bash scripts/setup-wsl-workbench.sh \
 
 Claude Code 请改用 `--agent claude`。审阅生成的 checklist，只配置你批准的缺失工具，并让 Agent 运行 `molecular-modeling-environment`，直到当前 `environment_receipt.json` 显示 `ready: true`；否则对接与 MD 始终保持阻塞。
 
+没有 Windows 11 + WSL2 机器？实验性的 CPU Docker 镜像内置 Vina、GROMACS、Open Babel 和 acpype，并把镜像版本与锁文件哈希写进环境凭证；见 [Docker 运行环境](plugins/xorbit/README_CN.md#docker-运行环境cpu实验性)。
+
 ## 安装（Installation）
 
 安装插件后，仍需运行上面的 WSL 初始化。

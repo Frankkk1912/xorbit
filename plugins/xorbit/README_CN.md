@@ -78,6 +78,31 @@ node scripts/verify-plugin.mjs
 
 随后从同一目录运行对应的初始化器，审阅生成的 checklist，仅配置你批准的缺失工具，并在对接或 MD 前使用 `molecular-modeling-environment` 验证环境就绪状态。
 
+### Docker 运行环境（CPU，实验性）
+
+第二条路线是用一个容器镜像提供全部科学工具，不必逐个手动安装。它可在装有 Docker 的 Linux、macOS 和 Windows 上运行，也是非 Windows 11 + WSL2 主机上的唯一路线。镜像内含固定版本的 AutoDock Vina、GROMACS、Open Babel、acpype（AmberTools）、DSSP 和 gmx_MMPBSA，锁定的 Python Runtime，以及统一由 `xorbit` 命令调用的打包 Skill 脚本。
+
+```bash
+cd xorbit/plugins/xorbit
+docker build -t xorbit:cpu \
+  --build-arg XORBIT_VERSION="$(node -p "require('./package.json').version")" \
+  --build-arg XORBIT_REVISION="$(git rev-parse HEAD)" \
+  --build-arg XORBIT_CREATED="$(date -u +%FT%TZ)" .
+
+docker run --rm xorbit:cpu xorbit smoke-test
+docker run --rm -v "$PWD":/work xorbit:cpu \
+  xorbit environment verify --profile cpu-fallback --output-dir environment
+```
+
+`xorbit smoke-test` 会打印各工具版本，写出 ready 的 `cpu-fallback` 环境凭证，并通过受审计的 runner 跑一次很小的合成体系 Vina 对接。在镜像内，`environment_receipt.json` 还会记录 `report.runtime_image`：镜像版本、构建所用的 Git revision，以及 conda 与 Python 锁文件的 SHA256，因此每个结果都能追溯到产生它的镜像。`xorbit image` 可直接打印这份记录。
+
+当前限制：
+
+- 镜像仅支持 `linux/amd64`；Apple Silicon 需通过模拟运行，速度较慢。镜像目前需本地构建，尚未发布到镜像仓库。
+- 已覆盖环境验证、Vina 对接、复合物分析、配体参数化、docking-to-MD 交接、轨迹分析和绘图。受审计的 `grompp` 与 MD 阶段 runner 仍要求 GPU profile 和锁定的 GROMACS GPU 镜像。
+- 镜像不含 GNINA（NVIDIA GPU）、ChimeraX 和 PyMOL。
+- 容器以 UID 1000 运行。如果文件属于其他用户，请加上 `--user "$(id -u):$(id -g)"`。
+
 ## 安装（Installation）
 
 ### Codex CLI

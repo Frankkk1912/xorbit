@@ -78,6 +78,31 @@ node scripts/verify-plugin.mjs
 
 Then run the appropriate initializer from the same directory, review its generated checklist, configure only the missing tools you approve, and use `molecular-modeling-environment` to verify readiness before docking or MD.
 
+### Docker runtime (CPU, experimental)
+
+A second route runs the scientific tools from one container image instead of installing them one by one. It works on Linux, macOS and Windows hosts with Docker, and is the only route on hosts that are not Windows 11 + WSL2. The image holds AutoDock Vina, GROMACS, Open Babel, acpype (AmberTools), DSSP and gmx_MMPBSA at pinned versions, the locked Python runtime, and the packaged skill scripts behind one `xorbit` command.
+
+```bash
+cd xorbit/plugins/xorbit
+docker build -t xorbit:cpu \
+  --build-arg XORBIT_VERSION="$(node -p "require('./package.json').version")" \
+  --build-arg XORBIT_REVISION="$(git rev-parse HEAD)" \
+  --build-arg XORBIT_CREATED="$(date -u +%FT%TZ)" .
+
+docker run --rm xorbit:cpu xorbit smoke-test
+docker run --rm -v "$PWD":/work xorbit:cpu \
+  xorbit environment verify --profile cpu-fallback --output-dir environment
+```
+
+`xorbit smoke-test` prints the tool versions, writes a ready `cpu-fallback` receipt and runs one tiny synthetic Vina docking through the audited runner. Inside the image, `environment_receipt.json` also records `report.runtime_image`: the image version, the Git revision it was built from, and the SHA256 of the exact conda and Python lock files, so a result can be traced back to the image that produced it. `xorbit image` prints the same record.
+
+Current limits:
+
+- The image is `linux/amd64` only; Apple Silicon runs it under emulation, which is slow. It is built locally and is not yet published to a registry.
+- It covers environment verification, Vina docking, complex analysis, ligand parameterization, the docking-to-MD handoff, trajectory analysis and plotting. The audited `grompp` and MD stage runner still require a GPU profile and the pinned GROMACS GPU image.
+- GNINA (NVIDIA GPU), ChimeraX and PyMOL are not in the image.
+- The container runs as UID 1000. If your files belong to another user, add `--user "$(id -u):$(id -g)"`.
+
 ## Installation
 
 ### Codex CLI

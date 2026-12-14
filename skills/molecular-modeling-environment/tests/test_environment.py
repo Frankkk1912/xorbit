@@ -16,6 +16,47 @@ ENVIRONMENT = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ENVIRONMENT)
 
 
+class RuntimeImageTests(unittest.TestCase):
+    def test_no_image_is_assumed_outside_the_runtime_image(self):
+        with mock.patch.dict(ENVIRONMENT.os.environ, {}, clear=False):
+            ENVIRONMENT.os.environ.pop("XORBIT_IMAGE_METADATA", None)
+            self.assertEqual(ENVIRONMENT.runtime_image(), {"detected": False, "metadata_path": None})
+
+    def test_image_metadata_is_copied_into_the_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "image.json"
+            path.write_text(json.dumps({"artifact_type": "xorbit_runtime_image", "name": "xorbit-cpu", "version": "0.3.0", "revision": "abc123", "created": "2026-12-14T00:00:00Z", "conda_lock": {"sha256": "c" * 64}, "python_lock": {"sha256": "d" * 64}, "extra": "ignored"}))
+            with mock.patch.dict(ENVIRONMENT.os.environ, {"XORBIT_IMAGE_METADATA": str(path)}):
+                record = ENVIRONMENT.runtime_image()
+                report = ENVIRONMENT.audit("cpu-fallback")
+        self.assertTrue(record["detected"])
+        self.assertEqual(record["version"], "0.3.0")
+        self.assertEqual(record["revision"], "abc123")
+        self.assertEqual(record["conda_lock"], {"sha256": "c" * 64})
+        self.assertNotIn("extra", record)
+        self.assertEqual(report["runtime_image"]["name"], "xorbit-cpu")
+
+    def test_unreadable_or_foreign_metadata_is_not_trusted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            foreign = Path(tmp) / "image.json"
+            foreign.write_text(json.dumps({"artifact_type": "something_else", "version": "9"}))
+            for location in (str(foreign), str(Path(tmp) / "missing.json")):
+                with mock.patch.dict(ENVIRONMENT.os.environ, {"XORBIT_IMAGE_METADATA": location}):
+                    record = ENVIRONMENT.runtime_image()
+                self.assertFalse(record["detected"])
+                self.assertIn("error", record)
+                self.assertNotIn("version", record)
+
+
+class CommandVersionTests(unittest.TestCase):
+    def test_banner_rules_are_not_recorded_as_the_version(self):
+        banner = "=" * 20 + "\n| ACPYPE: AnteChamber PYthon Parser interfacE v. 2023.10.27 |\n" + "=" * 20 + "\n"
+        completed = subprocess.CompletedProcess(["acpype", "--version"], 0, stdout=banner, stderr="")
+        with mock.patch.object(ENVIRONMENT.subprocess, "run", return_value=completed):
+            record = ENVIRONMENT.command_version("acpype", "/opt/conda/bin/acpype")
+        self.assertEqual(record["version"], "| ACPYPE: AnteChamber PYthon Parser interfacE v. 2023.10.27 |")
+
+
 class EnvironmentCliTests(unittest.TestCase):
     def test_audit_and_plan_write_structured_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:

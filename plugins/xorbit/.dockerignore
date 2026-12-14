@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!docker/**
+!pyproject.toml
+!uv.lock
+!runtime-contract.json
+!skills/**
+**/__pycache__/
+**/tests/

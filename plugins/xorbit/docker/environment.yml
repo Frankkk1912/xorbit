@@ -1,0 +1,15 @@
+# Scientific tools for the XORBIT CPU runtime image (linux/amd64).
+# Versions are pinned here; the exact builds that were installed are exported
+# to /opt/xorbit/conda-explicit.lock inside the image.
+name: base
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - uv=0.11.16
+  - gromacs=2023.4
+  - gmx_MMPBSA=1.6.5
+  - dssp=4.4.11
+  - vina=1.2.6
+  - openbabel=3.1.1
+  - acpype=2023.10.27

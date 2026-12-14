@@ -67,7 +67,9 @@ def command_version(command: str, executable: str | None = None) -> dict[str, An
             return record
         text = (result.stdout or result.stderr).strip()
         if text:
-            record["version"] = text.splitlines()[0][:500]
+            # Skip banner rules (acpype prints a line of "=" first).
+            lines = text.splitlines()
+            record["version"] = next((line for line in lines if any(char.isalnum() for char in line)), lines[0]).strip()[:500]
             record["returncode"] = result.returncode
             return record
     return record
@@ -117,6 +119,33 @@ def mmpbsa_analysis_gmx(output_dir: Path | None) -> str | None:
     if candidate.is_file() and os.access(candidate, os.X_OK):
         return str(candidate)
     return None
+
+
+RUNTIME_IMAGE_METADATA_ENV = "XORBIT_IMAGE_METADATA"
+RUNTIME_IMAGE_FIELDS = ("name", "version", "revision", "created", "conda_lock", "python_lock")
+
+
+def runtime_image() -> dict[str, Any]:
+    """Identify the XORBIT runtime image this audit runs in, if any.
+
+    The image build writes a metadata file and exports its path; outside the
+    image the variable is unset and nothing is assumed.
+    """
+    location = os.environ.get(RUNTIME_IMAGE_METADATA_ENV)
+    record: dict[str, Any] = {"detected": False, "metadata_path": location}
+    if not location:
+        return record
+    try:
+        data = json.loads(Path(location).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        record["error"] = str(exc)
+        return record
+    if not isinstance(data, dict) or data.get("artifact_type") != "xorbit_runtime_image":
+        record["error"] = "Metadata file is not an xorbit_runtime_image record."
+        return record
+    record["detected"] = True
+    record.update({key: data.get(key) for key in RUNTIME_IMAGE_FIELDS})
+    return record
 
 
 def is_wsl() -> bool:
@@ -220,6 +249,7 @@ def audit(profile: str, output_dir: Path | None = None) -> dict[str, Any]:
         "created_at": stamp(),
         "profile": profile,
         "host": {"system": platform.system(), "release": platform.release(), "machine": platform.machine(), "python": sys.version.split()[0], "wsl": is_wsl()},
+        "runtime_image": runtime_image(),
         "tools": tools,
         "trajectory_analysis": {
             "gromacs": analysis_gromacs,

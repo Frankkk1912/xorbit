@@ -5,6 +5,15 @@ AI4S Workbench up to v0.1.0 and is XORBIT from then on.
 
 ## [Unreleased]
 
+- Added an experimental CPU Docker runtime image (`plugins/xorbit/Dockerfile`):
+  AutoDock Vina, GROMACS, Open Babel, acpype, DSSP and gmx_MMPBSA at pinned
+  versions, the locked Python runtime and an `xorbit` command for the packaged
+  skill scripts. `xorbit smoke-test` verifies the tools and runs one tiny Vina
+  docking. CI builds the image and runs that test when its inputs change.
+- Environment reports and receipts now record `runtime_image` (image version,
+  Git revision, conda and Python lock hashes) when run inside the image.
+- Fixed the recorded tool version for tools that print a banner rule first
+  (acpype was recorded as a line of `=`).
 - Renamed to **XORBIT** (eXaminable Orchestration of Receptor Binding,
   Interactions & Trajectories). The repository now holds only the molecular
   modeling plugin, at `plugins/xorbit` (was
