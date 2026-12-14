@@ -99,6 +99,79 @@ if gmx[1]=='genion': (work/'topol.top').open('a').write('NA 1\\nCL 1\\n')
             self.assertNotEqual(failed.returncode,0)
             self.assertEqual(json.loads(failed_out.read_text())["status"],"failed")
 
+    def native_fixture(self, root, profile="container-gpu", gpu_enabled=True):
+        """Inputs for an assembly that runs the receipt-bound native gmx (XORBIT runtime image)."""
+        gmx = root / "gmx"
+        gmx.write_text("""#!%s
+import json, pathlib, sys
+gmx = ['gmx', *sys.argv[1:]]; work = pathlib.Path.cwd()
+(work / 'fake_gmx.jsonl').open('a').write(json.dumps(gmx) + '\\n')
+if gmx[1] == 'genion' and sys.stdin.read() != 'SOL\\n': raise SystemExit(18)
+def value(flag): return gmx[gmx.index(flag) + 1]
+if gmx[1] in ('editconf', 'solvate', 'genion'):
+    (work / value('-o')).write_text('fake\\n1\\n    1SOL  OW    1   0.000   0.000   0.000\\n   1.0   1.0   1.0\\n')
+if gmx[1] == 'grompp': (work / value('-o')).write_text('fake tpr\\n')
+if gmx[1] == 'solvate': (work / 'topol.top').open('a').write('SOL 10\\n')
+if gmx[1] == 'genion': (work / 'topol.top').open('a').write('NA 1\\nCL 1\\n')
+""" % sys.executable)
+        gmx.chmod(0o755)
+        receipt = root / "receipt.json"
+        receipt.write_text(json.dumps({"schema_version": "1.1", "artifact_type": "molecular_modeling_environment_receipt", "created_at": dt.datetime.now(dt.timezone.utc).isoformat(), "profile": profile, "ready": True, "report": {"tools": {"gmx": {"available": True, "path": str(gmx), "version": "GROMACS 2023.4"}}, "native_gromacs": {"enabled": gpu_enabled}, "gpu": {"returncode": 0}}}))
+        pose = root / "pose.pdbqt"; pose.write_text("MODEL 1\nENDMDL\n")
+        ligand = root / "BNZ.itp"; ligand.write_text("[ atomtypes ]\nC C 1 0 A 0.1 0.1\n[ moleculetype ]\nBNZ 3\n")
+        ligand_gro = root / "BNZ.gro"; ligand_gro.write_text("BNZ\n1\n    1BNZ   C1    1   0.000   0.000   0.000\n   1.0   1.0   1.0\n")
+        receptor = root / "receptor.pdb"; receptor.write_text("END\n")
+        termini = root / "termini.json"; termini.write_text(json.dumps({"schema_version": "1.0", "artifact_type": "protein_termini_record", "chains": [{"chain_id": "A", "n_terminus": "NH3+", "c_terminus": "COO-"}]}))
+        handoff = root / "handoff.json"; handoff.write_text(json.dumps({"schema_version": "1.0", "artifact_type": "docking_to_md_handoff", "system_type": "protein-ligand", "selection": {"coordinates": reference(pose)}, "ligand": {"applicable": True, "force_field": "amber-gaff", "force_field_family": "amber", "protein_force_field": "amber99sb-ildn", "topology": reference(ligand), "coordinates": reference(ligand_gro), "validation": {"status": "validated"}}, "validation": {"status": "validated"}}))
+        system = root / "system.json"
+        planned = self.invoke(SYSTEM, "plan", "--handoff", handoff, "--environment-receipt", receipt, "--receptor-pdb", receptor, "--termini-record", termini, "--water-model", "tip3p", "--box-shape", "dodecahedron", "--box-distance-nm", "1.2", "--salt-molar", "0.15", "--output", system, check=False)
+        top = root / "topol.top"; top.write_text('#include "amber99sb-ildn.ff/forcefield.itp"\n[ system ]\nTest\n[ molecules ]\nProtein 1\n')
+        gro = root / "protein.gro"; gro.write_text("protein\n1\n    1ALA    N    1   0.000   0.000   0.000\n   1.0   1.0   1.0\n")
+        protein = root / "protein.json"; protein.write_text(json.dumps({"artifact_type": "reviewed_protein_preparation", "status": "reviewed", "protein_topology": reference(top), "protein_coordinates": reference(gro)}))
+        aligned = root / "aligned.json"; aligned.write_text(json.dumps({"heavy_atom_rmsd_nm": 0.001, "coordinates": reference(ligand_gro)}))
+        ions = root / "ions.mdp"; ions.write_text("integrator=steep\n"); em = root / "em.mdp"; em.write_text("integrator=steep\n")
+        inputs = ["--system-plan", system, "--protein-preparation", protein, "--alignment-report", aligned, "--ligand-topology", ligand, "--ions-mdp", ions, "--em-mdp", em]
+        return {"gmx": gmx, "system_plan_result": planned, "inputs": inputs, "work": root / "work", "profile": profile}
+
+    def test_container_gpu_assembles_with_the_receipt_bound_native_gmx(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = self.native_fixture(root)
+            self.assertEqual(fixture["system_plan_result"].returncode, 0, fixture["system_plan_result"].stderr)
+            plan = root / "plan.json"
+            planned = self.invoke(ASSEMBLY, "plan", *fixture["inputs"], "--work-dir", fixture["work"], "--profile", "container-gpu", "--preion-maxwarn", "0", "--output", plan, check=False)
+            self.assertEqual(planned.returncode, 0, planned.stderr)
+            data = json.loads(plan.read_text())
+            self.assertIsNone(data["gromacs_image_digest"])
+            self.assertEqual(data["gromacs_executable"], str(fixture["gmx"].resolve()))
+            receipt_out = root / "assembly.json"
+            done = self.invoke(ASSEMBLY, "assemble", "--plan", plan, *fixture["inputs"], "--output", receipt_out, check=False)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            result = json.loads(receipt_out.read_text())
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(result["gromacs_executable"], str(fixture["gmx"].resolve()))
+            gromacs_steps = [record for record in result["commands"] if record["step"] != "composition"]
+            self.assertTrue(all(record["command"][0] == str(fixture["gmx"].resolve()) for record in gromacs_steps))
+            commands = [json.loads(line) for line in (fixture["work"] / "fake_gmx.jsonl").read_text().splitlines()]
+            self.assertEqual([command[1] for command in commands], ["editconf", "solvate", "grompp", "genion", "grompp"])
+
+    def test_container_gpu_assembly_needs_gpu_gromacs_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = self.native_fixture(root, gpu_enabled=False)
+            planned = self.invoke(ASSEMBLY, "plan", *fixture["inputs"], "--work-dir", fixture["work"], "--profile", "container-gpu", "--preion-maxwarn", "0", "--output", root / "plan.json", check=False)
+            self.assertNotEqual(planned.returncode, 0)
+            self.assertIn("GPU-enabled native GROMACS", planned.stderr)
+
+    def test_system_plan_rejects_a_native_receipt_without_gmx(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = self.native_fixture(root)
+            fixture["gmx"].unlink()
+            retry = self.invoke(SYSTEM, "plan", "--handoff", root / "handoff.json", "--environment-receipt", root / "receipt.json", "--receptor-pdb", root / "receptor.pdb", "--termini-record", root / "termini.json", "--water-model", "tip3p", "--box-shape", "dodecahedron", "--box-distance-nm", "1.2", "--salt-molar", "0.15", "--output", root / "system2.json", check=False)
+            self.assertNotEqual(retry.returncode, 0)
+            self.assertIn("native GROMACS executable", retry.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

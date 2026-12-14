@@ -12,9 +12,20 @@ declare -A SCRIPTS=(
 	[visualize]="docking-visualization/scripts/generate_visualization_scene.py"
 	[ligand-params]="ligand-parameterization/scripts/ligand_parameterization.py"
 	[handoff]="docking-to-md-handoff/scripts/docking_to_md_handoff.py"
+	[md-system]="md-simulation-run/scripts/protein_ligand_system.py"
+	[pose-align]="md-simulation-run/scripts/ligand_pose_alignment.py"
+	[md-assemble]="md-simulation-run/scripts/protein_ligand_assembly.py"
 	[md-run]="md-simulation-run/scripts/md_run_cli.py"
 	[md-analyze]="md-trajectory-analysis/scripts/md_analyze_cli.py"
 	[md-plot]="md-simulation-plotting/scripts/md_plot_cli.py"
+)
+
+# Preparation tools that the skills tell the user to run by hand. They are
+# passed through unchanged; nothing here runs a simulation.
+declare -A TOOLS=(
+	[obabel]="obabel"
+	[pdb2gmx]="gmx pdb2gmx"
+	[make_ndx]="gmx make_ndx"
 )
 
 usage() {
@@ -29,9 +40,17 @@ Commands (each forwards its arguments to one packaged skill script):
   visualize         template, infer, generate
   ligand-params     detect, plan, run, finalize
   handoff           create, validate
+  md-system         plan, prepare-protein (protein-ligand system preparation)
+  pose-align        place the parameterized ligand on the selected docking pose
+  md-assemble       plan, assemble, verify (topology, box, solvent, ions, em.tpr)
   md-run            plan-duration, plan-stage, prepare, plan-grompp, grompp, run, ...
   md-analyze        basic, advanced-fel, advanced-network, advanced-mmpbsa
   md-plot           basic, advanced-fel, advanced-network, advanced-geometry, advanced-rdf
+
+Preparation tools (arguments are passed through unchanged):
+  obabel            Open Babel: convert formats, add hydrogens, write PDBQT
+  pdb2gmx           gmx pdb2gmx: protein topology; review termini and protonation first
+  make_ndx          gmx make_ndx: index groups, for example a merged Protein_LIG group
 
   image             print this image's version, revision and lock hashes
   commands          list the commands above with their scripts (tab-separated)
@@ -60,6 +79,9 @@ commands)
 	for name in $(printf '%s\n' "${!SCRIPTS[@]}" | sort); do
 		printf '%s\t%s\n' "$name" "${SCRIPTS[$name]}"
 	done
+	for name in $(printf '%s\n' "${!TOOLS[@]}" | sort); do
+		printf '%s\ttool:%s\n' "$name" "${TOOLS[$name]}"
+	done
 	;;
 mcp)
 	# The MCP server has its own locked environment, separate from the
@@ -69,6 +91,11 @@ mcp)
 	exec /opt/xorbit/mcp-venv/bin/python -m xorbit_mcp "$@"
 	;;
 *)
+	if [[ -n "${TOOLS[$command]:-}" ]]; then
+		shift
+		# shellcheck disable=SC2086  # the table value is "program [subcommand]"
+		exec ${TOOLS[$command]} "$@"
+	fi
 	script="${SCRIPTS[$command]:-}"
 	if [[ -z "$script" ]]; then
 		printf 'Error: unknown command: %s\n\n' "$command" >&2

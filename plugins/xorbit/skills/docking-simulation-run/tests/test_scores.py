@@ -238,3 +238,57 @@ class VectorParsingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReferenceLigandBoxTests(unittest.TestCase):
+    PDB = (
+        "HETATM    1  C1  BNZ A 400      10.000  20.000  30.000  1.00 20.00           C\n"
+        "HETATM    2  C2  BNZ A 400      14.000  22.000  31.000  1.00 20.00           C\n"
+        "HETATM    3  H1  BNZ A 400      40.000  40.000  40.000  1.00 20.00           H\n"
+        "END\n"
+    )
+
+    def test_the_box_covers_the_reference_heavy_atoms_with_padding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reference = Path(tmp) / "crystal.pdb"
+            reference.write_text(self.PDB)
+            center, size = MODULE.box_from_reference(reference, 4.0)
+            self.assertEqual(center, [12.0, 21.0, 30.5])
+            self.assertEqual(size, [12.0, 10.0, 9.0])
+
+    def test_hydrogens_do_not_widen_the_box(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reference = Path(tmp) / "crystal.pdb"
+            reference.write_text(self.PDB)
+            atoms = MODULE.reference_ligand_atoms(reference)
+            self.assertEqual(len(atoms), 2)
+
+    def test_an_sdf_reference_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reference = Path(tmp) / "crystal.sdf"
+            reference.write_text(
+                "benzene\n  test\n\n"
+                "  2  1  0  0  0  0            999 V2000\n"
+                "   10.0000   20.0000   30.0000 C   0  0\n"
+                "   14.0000   22.0000   31.0000 C   0  0\n"
+                "M  END\n"
+            )
+            center, size = MODULE.box_from_reference(reference, 1.0)
+            self.assertEqual(center, [12.0, 21.0, 30.5])
+            self.assertEqual(size, [6.0, 4.0, 3.0])
+
+    def test_an_unsupported_reference_format_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reference = Path(tmp) / "crystal.xyz"
+            reference.write_text("2\n\nC 0 0 0\nC 1 1 1\n")
+            with self.assertRaises(MODULE.DockingError):
+                MODULE.reference_ligand_atoms(reference)
+
+    def test_a_reference_without_heavy_atoms_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reference = Path(tmp) / "crystal.pdb"
+            reference.write_text(
+                "HETATM    1  H1  BNZ A 400      10.000  20.000  30.000  1.00 20.00           H\nEND\n"
+            )
+            with self.assertRaises(MODULE.DockingError):
+                MODULE.reference_ligand_atoms(reference)

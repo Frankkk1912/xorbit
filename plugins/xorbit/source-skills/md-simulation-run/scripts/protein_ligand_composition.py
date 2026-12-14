@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compose reviewed protein and pose-aligned ligand files into a GROMACS work directory."""
 from __future__ import annotations
-import argparse, hashlib, json, shutil, sys
+import argparse, hashlib, json, re, shutil, sys
 from pathlib import Path
 
 class CompositionError(ValueError): pass
@@ -20,6 +20,20 @@ def gro(path):
     except Exception: raise CompositionError(f"Invalid GRO atom count: {path}")
     if len(rows)<n+3: raise CompositionError(f"Incomplete GRO file: {path}")
     return rows[0], rows[2:2+n], rows[2+n]
+def molecule_name(body):
+    for line in body.splitlines():
+        text=line.split(';',1)[0].strip()
+        if text: return text.split()[0]
+    raise CompositionError('Ligand topology has no molecule name.')
+def force_field_include(top):
+    match=re.search(r'#include "[^"]+\.ff/forcefield\.itp"',top)
+    if not match: raise CompositionError('Protein topology lacks a force-field include.')
+    return match.group(0)
+def flatten_includes(top,out):
+    def fix(match):
+        name=Path(match.group(1)).name
+        return f'#include "{name}"' if match.group(1)!=name and (out/name).is_file() else match.group(0)
+    return re.sub(r'#include "([^"]+)"',fix,top)
 def write(path,data): path.parent.mkdir(parents=True,exist_ok=True); path.write_text(json.dumps(data,indent=2)+'\n')
 def main():
  p=argparse.ArgumentParser(description=__doc__); p.add_argument('--protein-preparation',type=Path,required=True); p.add_argument('--alignment-report',type=Path,required=True); p.add_argument('--ligand-topology',type=Path,required=True); p.add_argument('--output-dir',type=Path,required=True); p.add_argument('--output',type=Path,required=True); a=p.parse_args()
@@ -36,15 +50,24 @@ def main():
  ligand_text=ligand_itp.read_text(); atomtypes='[ atomtypes ]'
  if atomtypes not in ligand_text or '[ moleculetype ]' not in ligand_text: print('Error: Ligand topology lacks required atomtypes/moleculetype sections.',file=sys.stderr); raise SystemExit(1)
  prefix, remainder=ligand_text.split(atomtypes,1); atomtype_body, ligand_body=remainder.split('[ moleculetype ]',1)
- (out/'BNZ_atomtypes.itp').write_text(atomtypes+atomtype_body)
- (out/'BNZ.itp').write_text(prefix+'[ moleculetype ]'+ligand_body)
- top=(out/protein_top.name).read_text(); marker='[ system ]'; forcefield='#include "amber99sb-ildn.ff/forcefield.itp"'
+ try: name=molecule_name(ligand_body)
+ except CompositionError as e: print(f'Error: {e}',file=sys.stderr); raise SystemExit(1)
+ ligand_section=prefix+'[ moleculetype ]'+ligand_body
+ restraints=ligand_itp.parent/f'posre_{name}.itp'
+ if restraints.is_file():
+  shutil.copy2(restraints,out/restraints.name)
+  if 'POSRES_LIG' not in ligand_section: ligand_section=ligand_section.rstrip()+f'\n\n#ifdef POSRES_LIG\n#include "{restraints.name}"\n#endif\n'
+ (out/f'{name}_atomtypes.itp').write_text(atomtypes+atomtype_body)
+ (out/f'{name}.itp').write_text(ligand_section)
+ top=(out/protein_top.name).read_text(); marker='[ system ]'
  if marker not in top: print('Error: Protein topology lacks [ system ].',file=sys.stderr); raise SystemExit(1)
- if forcefield not in top: print('Error: Protein topology lacks the expected AMBER force-field include.',file=sys.stderr); raise SystemExit(1)
- top=top.replace(forcefield,forcefield+'\n#include "BNZ_atomtypes.itp"',1)
- top=top.replace(marker,'#include "BNZ.itp"\n\n'+marker,1)
+ try: forcefield=force_field_include(top)
+ except CompositionError as e: print(f'Error: {e}',file=sys.stderr); raise SystemExit(1)
+ top=flatten_includes(top,out)
+ top=top.replace(forcefield,forcefield+f'\n#include "{name}_atomtypes.itp"',1)
+ top=top.replace(marker,f'#include "{name}.itp"\n\n'+marker,1)
  if '[ molecules ]' not in top: print('Error: Protein topology lacks [ molecules ].',file=sys.stderr); raise SystemExit(1)
- top=top.rstrip()+'\nBNZ                 1\n'; (out/'topol.top').write_text(top)
+ top=top.rstrip()+'\n'+name.ljust(20)+'1\n'; (out/'topol.top').write_text(top)
  _,pa,box=gro(protein_gro); _,la,_=gro(ligand_gro); (out/'complex.gro').write_text('Protein-ligand complex\n'+str(len(pa)+len(la))+'\n'+'\n'.join(pa+la)+'\n'+box+'\n')
  data={'schema_version':'1.0','artifact_type':'protein_ligand_composition','protein_preparation':{'path':str(a.protein_preparation.resolve()),'sha256':sha(a.protein_preparation)},'alignment_report':{'path':str(a.alignment_report.resolve()),'sha256':sha(a.alignment_report)},'artifacts':{'topology':{'path':str((out/'topol.top').resolve()),'sha256':sha(out/'topol.top')},'coordinates':{'path':str((out/'complex.gro').resolve()),'sha256':sha(out/'complex.gro')}},'status':'composed','scope':'Topology and coordinates are composed only; box, solvent, ions, and em.tpr are not yet generated.'}; write(a.output,data); print(f'Success! Data written to: {a.output}')
 if __name__=='__main__': main()

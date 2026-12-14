@@ -181,6 +181,67 @@ use the generic stage runner as a substitute for a prepared system.
 
 These are the reference configurations to write into the `params/` directory prior to running simulations.
 
+### 0. Three settings that depend on the system, not on the template
+
+Copying one MDP deck into every system is the most common way these runs go
+wrong. Decide these three before writing any MDP file.
+
+**a. Cutoffs must match the force-field family.** The non-bonded settings below
+are written for the AMBER family, which was parameterized with 0.8-1.0 nm
+cutoffs under PME. CHARMM36 is parameterized with a 1.2 nm cutoff *and* a
+Lennard-Jones force switch; using CHARMM36 without the switch, or AMBER with a
+bare 1.2 nm cutoff, changes the physics. Pick one block:
+
+```mdp
+; AMBER family (amber99sb-ildn, ff14SB, ff19SB) with GAFF/GAFF2 ligands
+rcoulomb    = 1.0
+rvdw        = 1.0
+DispCorr    = EnerPres
+```
+
+```mdp
+; CHARMM36 with CGenFF ligands
+rcoulomb       = 1.2
+rvdw           = 1.2
+vdw-modifier   = force-switch
+rvdw-switch    = 1.0
+DispCorr       = no
+```
+
+The protein force field is recorded in the handoff (`ligand.protein_force_field`);
+read it rather than assuming.
+
+**b. Coupling groups must not put a small ligand in the solvent bath.**
+`tc-grps = Protein Non-Protein` places the ligand in the same thermostat group
+as tens of thousands of waters, which is the classic way to get a hot or cold
+solute. Build a merged solute group and couple it separately:
+
+```bash
+# 1 is Protein, and the ligand residue name comes from the acpype GRO (often MOL)
+printf '1 | r MOL\nname 19 Protein_LIG\n!19\nname 20 Water_and_ions\nq\n' \
+  | xorbit make_ndx -f complex_ions.gro -o index.ndx
+```
+
+```mdp
+tc-grps     = Protein_LIG Water_and_ions
+tau_t       = 0.1          0.1
+ref_t       = 310          310
+```
+
+Pass the index file to every `plan-grompp`/`grompp` call for that stage with
+`--index index.ndx`; grompp records it in the plan like any other input. Check
+the group numbers `make_ndx` prints rather than reusing the numbers above.
+
+**c. Restrain the ligand during equilibration, not only the protein.**
+`-DPOSRES` only activates the protein restraints that `pdb2gmx` wrote. The
+assembly step copies the acpype `posre_<name>.itp` into the work directory and
+adds a `POSRES_LIG` block to the ligand topology, so NVT and NPT must define
+both or the docking pose is free to drift away before production starts:
+
+```mdp
+define      = -DPOSRES -DPOSRES_LIG
+```
+
 ### 1. Energy Minimization (`em.mdp`)
 ```mdp
 ; Energy minimization parameter file
@@ -192,15 +253,15 @@ nstlist     = 1
 cutoff-scheme = Verlet
 ns_type     = grid
 coulombtype = PME
-rcoulomb    = 1.2
-rvdw        = 1.2
+rcoulomb    = 1.0   ; AMBER family; see section 0a for CHARMM36
+rvdw        = 1.0
 pbc         = xyz
 ```
 
 ### 2. NVT Equilibration (`nvt.mdp` - 100 ps)
 ```mdp
 ; NVT equilibration at 310 K
-define      = -DPOSRES ; Position restraints for heavy atoms
+define      = -DPOSRES -DPOSRES_LIG ; protein and ligand restraints (section 0c)
 integrator  = md
 nsteps      = 50000    ; 100 ps
 dt          = 0.002
@@ -216,13 +277,13 @@ nstlist     = 20
 cutoff-scheme = Verlet
 ns_type     = grid
 coulombtype = PME
-rcoulomb    = 1.2
-rvdw        = 1.2
+rcoulomb    = 1.0   ; AMBER family; see section 0a for CHARMM36
+rvdw        = 1.0
 pbc         = xyz
 tcoupl      = V-rescale
-tc-grps     = Protein Non-Protein
-tau_t       = 0.1   0.1
-ref_t       = 310   310
+tc-grps     = Protein_LIG Water_and_ions ; protein-only systems use Protein Non-Protein
+tau_t       = 0.1          0.1
+ref_t       = 310          310
 gen_vel     = yes
 gen_temp    = 310
 gen_seed    = -1
@@ -231,7 +292,7 @@ gen_seed    = -1
 ### 3. NPT Equilibration (`npt.mdp` - 100 ps)
 ```mdp
 ; NPT equilibration at 310 K, 1 bar
-define      = -DPOSRES ; Position restraints
+define      = -DPOSRES -DPOSRES_LIG ; protein and ligand restraints (section 0c)
 integrator  = md
 nsteps      = 50000    ; 100 ps
 dt          = 0.002
@@ -247,13 +308,13 @@ nstlist     = 20
 cutoff-scheme = Verlet
 ns_type     = grid
 coulombtype = PME
-rcoulomb    = 1.2
-rvdw        = 1.2
+rcoulomb    = 1.0   ; AMBER family; see section 0a for CHARMM36
+rvdw        = 1.0
 pbc         = xyz
 tcoupl      = V-rescale
-tc-grps     = Protein Non-Protein
-tau_t       = 0.1   0.1
-ref_t       = 310   310
+tc-grps     = Protein_LIG Water_and_ions ; protein-only systems use Protein Non-Protein
+tau_t       = 0.1          0.1
+ref_t       = 310          310
 pcoupl      = C-rescale
 pcoupltype  = isotropic
 tau_p       = 2.0
@@ -283,15 +344,15 @@ nstlist     = 20
 cutoff-scheme = Verlet
 ns_type     = grid
 coulombtype = PME
-rcoulomb    = 1.2
-rvdw        = 1.2
+rcoulomb    = 1.0   ; AMBER family; see section 0a for CHARMM36
+rvdw        = 1.0
 pbc         = xyz
 DispCorr    = EnerPres
 
 tcoupl      = V-rescale
-tc-grps     = Protein Non-Protein
-tau_t       = 0.1   0.1
-ref_t       = 310   310
+tc-grps     = Protein_LIG Water_and_ions ; protein-only systems use Protein Non-Protein
+tau_t       = 0.1          0.1
+ref_t       = 310          310
 
 pcoupl          = C-rescale
 pcoupltype      = isotropic

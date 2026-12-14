@@ -35,7 +35,7 @@ Work in this order:
 1. `image_info` shows which image and tool locks you are running on.
 2. `environment_verify` writes the environment receipt. Docking and MD refuse to run without a ready receipt.
 3. `list_skills` and `read_skill` give the workflow rules for each step. Read the skill before running its command.
-4. `command_help` shows the exact options. `run_command` runs one audited command; use `background=true` for long runs and poll `job_status`.
+4. `list_commands` names every command. `command_help` shows the exact options. `run_command` runs one command; use `background=true` for long runs and poll `job_status`.
 
 Rules that the commands enforce and that you must not work around:
 - Plans (`plan-*`) are written first and reviewed by the user before the matching execution step.
@@ -177,11 +177,25 @@ def list_skills() -> list[dict[str, str]]:
     """List the workflow skills (one per step) and the command that belongs to each."""
     by_skill: dict[str, list[str]] = {}
     for name, script in commands().items():
-        by_skill.setdefault(script.split("/", 1)[0], []).append(name)
+        if not script.startswith("tool:"):
+            by_skill.setdefault(script.split("/", 1)[0], []).append(name)
     skills = []
     for path in sorted(skills_dir().glob("*/SKILL.md")):
         skills.append({"skill": path.parent.name, "commands": ", ".join(sorted(by_skill.get(path.parent.name, []))), "description": skill_description(path.read_text(encoding="utf-8"))})
     return skills
+
+
+@server.tool(annotations=READ_ONLY)
+def list_commands() -> list[dict[str, str]]:
+    """List every command `run_command` accepts and what it runs.
+
+    Most commands are audited skill scripts. `obabel` and `pdb2gmx` are preparation tools passed
+    through unchanged, for the steps the skills ask the user to review and run by hand.
+    """
+    return [
+        {"command": name, "kind": "preparation tool" if target.startswith("tool:") else "skill script", "runs": target.removeprefix("tool:")}
+        for name, target in sorted(commands().items())
+    ]
 
 
 @server.tool(annotations=READ_ONLY)
@@ -207,21 +221,24 @@ def command_help(command: str, subcommand: str | None = None) -> str:
 
 
 @server.tool(annotations=WRITES_FILES)
-def run_command(command: str, args: list[str], background: bool = False, timeout_seconds: int = 900) -> dict[str, Any]:
-    """Run one audited XORBIT command in the project folder.
+def run_command(command: str, args: list[str], background: bool = False, timeout_seconds: int = 900, stdin: str | None = None) -> dict[str, Any]:
+    """Run one XORBIT command in the project folder.
 
-    `command` is a name from `list_skills` (for example `dock`, `handoff`, `md-run`) and `args` are its
+    `command` is a name from `list_commands` (for example `dock`, `handoff`, `md-run`) and `args` are its
     options exactly as `command_help` shows them, one list item per word. Nothing is passed through a shell.
     Set `background=true` for runs that can take more than a few minutes (docking large boxes, MD stages);
     the result then carries a `job_id` for `job_status`. Background jobs stop when this container stops.
+    `stdin` is text for a tool that asks questions, such as the terminus choices of `pdb2gmx -ter`.
     """
     argv = checked_command(command, args)
     if background:
+        if stdin is not None:
+            raise ToolError("stdin is only supported for foreground runs.")
         return start_job(command, argv)
     if not 1 <= timeout_seconds <= 3600:
         raise ToolError("timeout_seconds must be between 1 and 3600; use background=true for longer runs.")
     try:
-        result = subprocess.run(argv, cwd=workspace(), text=True, capture_output=True, timeout=timeout_seconds, check=False)
+        result = subprocess.run(argv, cwd=workspace(), text=True, capture_output=True, timeout=timeout_seconds, check=False, **({"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}))
     except subprocess.TimeoutExpired as exc:
         raise ToolError(f"'{command}' did not finish in {timeout_seconds} s and was stopped. Run it again with background=true.") from exc
     return {"exit_code": result.returncode, "succeeded": result.returncode == 0, "stdout": tail(result.stdout), "stderr": tail(result.stderr)}

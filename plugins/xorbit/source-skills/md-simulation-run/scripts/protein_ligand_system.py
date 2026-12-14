@@ -11,6 +11,9 @@ from pathlib import Path
 from typing import Any
 
 
+NATIVE_PROFILES = ("container-gpu", "cpu-fallback")
+
+
 class PreparationError(ValueError):
     pass
 
@@ -58,14 +61,22 @@ def validate_receipt(path: Path) -> dict[str, str]:
     receipt = load(path)
     if receipt.get("schema_version") != "1.1" or receipt.get("artifact_type") != "molecular_modeling_environment_receipt":
         raise PreparationError("Environment receipt schema is unsupported.")
-    if receipt.get("profile") != "wsl2-gpu" or receipt.get("ready") is not True:
-        raise PreparationError("Preparation requires a ready wsl2-gpu environment receipt.")
+    profile = receipt.get("profile")
+    if profile not in ("wsl2-gpu", *NATIVE_PROFILES) or receipt.get("ready") is not True:
+        raise PreparationError("Preparation requires a ready wsl2-gpu, container-gpu, or cpu-fallback environment receipt.")
     try:
         created = dt.datetime.fromisoformat(str(receipt["created_at"]).replace("Z", "+00:00"))
     except (KeyError, TypeError, ValueError) as exc:
         raise PreparationError("Environment receipt has no valid created_at timestamp.") from exc
     if dt.datetime.now(dt.timezone.utc) - created.astimezone(dt.timezone.utc) > dt.timedelta(days=7):
         raise PreparationError("Environment receipt is older than seven days.")
+    if profile in NATIVE_PROFILES:
+        # Inside an XORBIT runtime image GROMACS is the native gmx the receipt verified.
+        gmx = receipt.get("report", {}).get("tools", {}).get("gmx", {})
+        executable = Path(gmx.get("path") or "") if isinstance(gmx, dict) else Path("")
+        if not isinstance(gmx, dict) or gmx.get("available") is not True or not executable.is_absolute() or not executable.is_file():
+            raise PreparationError("Environment receipt lacks a verified native GROMACS executable.")
+        return reference(path)
     container = receipt.get("report", {}).get("gromacs_container", {})
     if not isinstance(container, dict) or container.get("available") is not True or not isinstance(container.get("digest"), str) or "@sha256:" not in container["digest"]:
         raise PreparationError("Environment receipt lacks a verified GROMACS container digest.")

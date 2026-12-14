@@ -188,6 +188,55 @@ out.write_text('fake tpr output\\n')
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn("predecessor", rejected.stderr)
 
+    def test_an_index_file_is_hash_bound_into_the_plan_and_the_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = self.fixture(root, "nvt")
+            index = fixture["work"] / "index.ndx"
+            index.write_text("[ Protein_LIG ]\n1 2 3\n[ Water_and_ions ]\n4 5 6\n")
+            result, output = self.plan(fixture, "nvt", root, "--index", index)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            plan = json.loads(output.read_text())
+            self.assertEqual(plan["inputs"]["index"]["sha256"], digest(index))
+            self.assertEqual(plan["command"][-2:], ["-n", "index.ndx"])
+
+    def test_an_index_file_the_plan_did_not_approve_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = self.fixture(root, "nvt")
+            index = fixture["work"] / "index.ndx"
+            index.write_text("[ Protein_LIG ]\n1 2 3\n")
+            result, plan = self.plan(fixture, "nvt", root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            receipt = root / "unapproved_index_receipt.json"
+            refused = self.invoke(
+                "grompp", "--plan", plan, "--manifest", fixture["manifest"],
+                "--stage-plan", fixture["stage_plan"], "--mdp", fixture["mdp"],
+                "--topology", fixture["topology"], "--index", index,
+                "--output", receipt, check=False,
+            )
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("index", refused.stderr)
+
+    def test_a_changed_index_file_is_rejected_at_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = self.fixture(root, "nvt")
+            index = fixture["work"] / "index.ndx"
+            index.write_text("[ Protein_LIG ]\n1 2 3\n")
+            result, plan = self.plan(fixture, "nvt", root, "--index", index)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            index.write_text("[ Protein_LIG ]\n1 2 3 4\n")
+            receipt = root / "changed_index_receipt.json"
+            refused = self.invoke(
+                "grompp", "--plan", plan, "--manifest", fixture["manifest"],
+                "--stage-plan", fixture["stage_plan"], "--mdp", fixture["mdp"],
+                "--topology", fixture["topology"], "--index", index,
+                "--output", receipt, check=False,
+            )
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("index", refused.stderr)
+
     def test_changed_mdp_and_predecessor_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

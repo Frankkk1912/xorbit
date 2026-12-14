@@ -237,6 +237,12 @@ def build_grompp_plan(args: argparse.Namespace) -> dict:
         reference_path = require_file(args.reference, "restraint reference coordinate")
         reference_rel = work_relative(reference_path, work, "restraint reference coordinate")
         reference = file_reference(reference_path)
+    index = None
+    index_rel = None
+    if args.index is not None:
+        index_path = require_file(args.index, "index input")
+        index_rel = work_relative(index_path, work, "index input")
+        index = file_reference(index_path)
     if args.maxwarn < 0 or args.maxwarn > 2:
         raise MDError("--maxwarn must be between 0 and 2.")
     if args.maxwarn and not args.warning_rationale:
@@ -251,6 +257,8 @@ def build_grompp_plan(args: argparse.Namespace) -> dict:
     command = ["gmx", "grompp", "-f", mdp_rel, "-c", coordinate_rel, "-p", topology_rel, "-o", f"{stage_plan['deffnm']}.tpr"]
     if reference_rel is not None:
         command.extend(["-r", reference_rel])
+    if index_rel is not None:
+        command.extend(["-n", index_rel])
     if args.maxwarn:
         command.extend(["-maxwarn", str(args.maxwarn)])
     plan = {
@@ -268,6 +276,7 @@ def build_grompp_plan(args: argparse.Namespace) -> dict:
             "topology": file_reference(topology),
             "coordinate": {**file_reference(coordinate), "source": coordinate_source},
             "reference": reference,
+            "index": index,
             "environment_receipt": file_reference(receipt_path),
         },
         "runtime": runtime,
@@ -308,6 +317,7 @@ def execute_grompp(args: argparse.Namespace) -> dict:
     for key in ("manifest", "stage_plan", "mdp", "topology"):
         match_planned_input(plan, key, getattr(args, key))
     match_planned_input(plan, "reference", args.reference)
+    match_planned_input(plan, "index", args.index)
     if plan.get("inputs", {}).get("coordinate", {}).get("source", {}).get("kind") == "explicit":
         match_planned_input(plan, "coordinate", args.coordinate)
     elif args.coordinate is not None:
@@ -500,8 +510,8 @@ def main() -> None:
         p = sub.add_parser(name); p.add_argument("--manifest", type=Path, required=True); p.add_argument("--log", type=Path, required=True); p.add_argument("--total-steps", type=int, required=True); p.add_argument("--stale-after-minutes", type=float, default=180.0); p.add_argument("--output", type=Path, required=True)
         if name == "watch": p.add_argument("--interval-minutes", type=float, required=True); p.add_argument("--iterations", type=int, required=True)
     p = sub.add_parser("prepare"); p.add_argument("--handoff", type=Path, required=True); p.add_argument("--environment-receipt", type=Path, required=True); p.add_argument("--duration-plan", type=Path, required=True); p.add_argument("--work-dir", type=Path, required=True); p.add_argument("--output", type=Path, required=True)
-    p = sub.add_parser("plan-grompp"); p.add_argument("--manifest", type=Path, required=True); p.add_argument("--stage-plan", type=Path, required=True); p.add_argument("--mdp", type=Path, required=True); p.add_argument("--topology", type=Path, required=True); p.add_argument("--coordinate", type=Path); p.add_argument("--reference", type=Path); p.add_argument("--maxwarn", type=int, choices=(0, 1, 2), required=True); p.add_argument("--warning-rationale"); p.add_argument("--output", type=Path, required=True)
-    p = sub.add_parser("grompp"); p.add_argument("--plan", type=Path, required=True); p.add_argument("--manifest", type=Path, required=True); p.add_argument("--stage-plan", type=Path, required=True); p.add_argument("--mdp", type=Path, required=True); p.add_argument("--topology", type=Path, required=True); p.add_argument("--coordinate", type=Path); p.add_argument("--reference", type=Path); p.add_argument("--output", type=Path, required=True)
+    p = sub.add_parser("plan-grompp"); p.add_argument("--manifest", type=Path, required=True); p.add_argument("--stage-plan", type=Path, required=True); p.add_argument("--mdp", type=Path, required=True); p.add_argument("--topology", type=Path, required=True); p.add_argument("--coordinate", type=Path); p.add_argument("--reference", type=Path); p.add_argument("--index", type=Path, help="GROMACS index file (for example Protein_LIG and Water_and_ions coupling groups)"); p.add_argument("--maxwarn", type=int, choices=(0, 1, 2), required=True); p.add_argument("--warning-rationale"); p.add_argument("--output", type=Path, required=True)
+    p = sub.add_parser("grompp"); p.add_argument("--plan", type=Path, required=True); p.add_argument("--manifest", type=Path, required=True); p.add_argument("--stage-plan", type=Path, required=True); p.add_argument("--mdp", type=Path, required=True); p.add_argument("--topology", type=Path, required=True); p.add_argument("--coordinate", type=Path); p.add_argument("--reference", type=Path); p.add_argument("--index", type=Path); p.add_argument("--output", type=Path, required=True)
     p = sub.add_parser("run"); p.add_argument("--manifest", type=Path, required=True); p.add_argument("--stage-plan", type=Path, required=True); p.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:

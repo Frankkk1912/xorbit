@@ -7,6 +7,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -33,19 +34,37 @@ def read_json(path: Path) -> dict[str, Any]:
         raise DockingError(f"Cannot read {path}: {e}") from e
 
 
-def validate_environment_receipt(receipt: dict[str, Any], profile: str, engine: str) -> None:
-    if receipt.get("artifact_type") != "molecular_modeling_environment_receipt" or receipt.get("schema_version") != "1.1":
-        raise DockingError("Environment receipt schema is unsupported; rerun environment verify.")
+def validate_environment_receipt(
+    receipt: dict[str, Any], profile: str, engine: str
+) -> None:
+    if (
+        receipt.get("artifact_type") != "molecular_modeling_environment_receipt"
+        or receipt.get("schema_version") != "1.1"
+    ):
+        raise DockingError(
+            "Environment receipt schema is unsupported; rerun environment verify."
+        )
     if receipt.get("profile") != profile:
         raise DockingError("Environment receipt profile does not match --profile.")
-    if receipt.get("ready") is not True:
-        raise DockingError("Environment receipt is not ready; resolve its warnings before docking.")
+    ready = receipt.get("ready")
+    if not isinstance(ready, bool) or not ready:
+        raise DockingError(
+            "Environment receipt is not ready; resolve its warnings before docking."
+        )
     try:
-        created_at = dt.datetime.fromisoformat(receipt["created_at"].replace("Z", "+00:00"))
+        created_at = dt.datetime.fromisoformat(
+            receipt["created_at"].replace("Z", "+00:00")
+        )
     except (KeyError, TypeError, ValueError) as exc:
-        raise DockingError("Environment receipt has no valid created_at timestamp.") from exc
-    if dt.datetime.now(dt.timezone.utc) - created_at.astimezone(dt.timezone.utc) > dt.timedelta(days=7):
-        raise DockingError("Environment receipt is older than seven days; rerun environment verify.")
+        raise DockingError(
+            "Environment receipt has no valid created_at timestamp."
+        ) from exc
+    if dt.datetime.now(dt.timezone.utc) - created_at.astimezone(
+        dt.timezone.utc
+    ) > dt.timedelta(days=7):
+        raise DockingError(
+            "Environment receipt is older than seven days; rerun environment verify."
+        )
     tools = receipt.get("report", {}).get("tools", {})
     if engine and not tools.get(engine, {}).get("available"):
         raise DockingError(f"Environment receipt does not verify {engine}.")
@@ -64,11 +83,17 @@ def receipt_executable(receipt: dict[str, Any], engine: str) -> str:
         raise DockingError(f"Environment receipt does not verify {engine}.")
     executable = Path(raw_path)
     try:
-        valid = executable.is_absolute() and executable.is_file() and bool(executable.stat().st_mode & 0o111)
+        valid = (
+            executable.is_absolute()
+            and executable.is_file()
+            and os.access(executable, os.X_OK)
+        )
     except OSError:
         valid = False
     if not valid:
-        raise DockingError(f"Environment receipt does not contain a verified absolute executable path for {engine}; rerun environment verify.")
+        raise DockingError(
+            f"Environment receipt does not contain a verified absolute executable path for {engine}; rerun environment verify."
+        )
     return str(executable.resolve())
 
 
@@ -82,6 +107,70 @@ def parse_vector(value: str, name: str) -> list[float]:
     if name == "size" and any(v <= 0 for v in vals):
         raise DockingError(f"{name} must contain three positive numbers")
     return vals
+
+
+def reference_ligand_atoms(path: Path) -> list[tuple[float, float, float]]:
+    """Heavy-atom coordinates of a reference ligand, for deriving a search box."""
+    suffix = path.suffix.lower()
+    atoms: list[tuple[float, float, float]] = []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if suffix in (".pdb", ".pdbqt", ".ent"):
+        for line in text.splitlines():
+            if not line.startswith(("ATOM", "HETATM")):
+                continue
+            element = line[76:78].strip().upper() or line[12:16].strip()[:1].upper()
+            if element in ("H", "HD", "HS"):
+                continue
+            try:
+                atoms.append(
+                    (float(line[30:38]), float(line[38:46]), float(line[46:54]))
+                )
+            except ValueError as error:
+                raise DockingError(
+                    f"Reference ligand has an unreadable coordinate line: {line[:30]}"
+                ) from error
+    elif suffix in (".sdf", ".mol"):
+        lines = text.splitlines()
+        if len(lines) < 4:
+            raise DockingError("Reference ligand SDF is too short to read.")
+        try:
+            count = int(lines[3][:3])
+        except ValueError as error:
+            raise DockingError("Reference ligand SDF has no readable counts line.") from error
+        for line in lines[4 : 4 + count]:
+            fields = line.split()
+            if len(fields) < 4:
+                raise DockingError("Reference ligand SDF has a malformed atom block.")
+            if fields[3].upper() == "H":
+                continue
+            atoms.append((float(fields[0]), float(fields[1]), float(fields[2])))
+    else:
+        raise DockingError(
+            "Reference ligand must be a PDB, PDBQT, SDF, or MOL file."
+        )
+    if not atoms:
+        raise DockingError("Reference ligand contains no heavy atoms.")
+    return atoms
+
+
+def box_from_reference(path: Path, padding: float) -> tuple[list[float], list[float]]:
+    """Bounding box of the reference ligand, padded on every side."""
+    atoms = reference_ligand_atoms(path)
+    center: list[float] = []
+    size: list[float] = []
+    for axis in range(3):
+        values = [atom[axis] for atom in atoms]
+        low, high = min(values), max(values)
+        center.append(round((low + high) / 2, 3))
+        size.append(round(high - low + 2 * padding, 3))
+    return center, size
+
+
+def optional_float(value: str | None) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except ValueError:
+        return None
 
 
 def engine_command(
@@ -180,17 +269,15 @@ def parse_poses_from_pdbqt(engine: str, path: Path) -> list[dict[str, Any]]:
                 continue
             poses.append(make_pose(engine, len(poses) + 1, score, path, "pdbqt_remark"))
         elif engine == "gnina" and poses and line.startswith("REMARK CNNscore"):
-            try:
-                poses[-1]["scores"]["gnina_cnn_score"] = float(line.split()[-1])
-            except ValueError:
-                pass
+            parts = line.split()
+            score = optional_float(parts[-1] if parts else None)
+            if score is not None:
+                poses[-1]["scores"]["gnina_cnn_score"] = score
         elif engine == "gnina" and poses and line.startswith("REMARK CNNaffinity"):
-            try:
-                poses[-1]["scores"]["gnina_cnn_affinity_kcal_mol"] = float(
-                    line.split()[-1]
-                )
-            except ValueError:
-                pass
+            parts = line.split()
+            affinity = optional_float(parts[-1] if parts else None)
+            if affinity is not None:
+                poses[-1]["scores"]["gnina_cnn_affinity_kcal_mol"] = affinity
     return poses
 
 
@@ -223,23 +310,31 @@ def parse_poses_from_log(engine: str, log_path: Path) -> list[dict[str, Any]]:
             match = _TABLE_ROW.match(line)
             if not match:
                 continue
-            affinity = float(match.group(2))
+            affinity = optional_float(match.group(2))
+            if affinity is None:
+                continue
             pose = make_pose(
                 engine, len(poses) + 1, affinity, log_path, "engine_log_table"
             )
             if engine == "gnina" and match.group(3) and match.group(4):
-                pose["scores"]["gnina_cnn_score"] = float(match.group(3))
-                pose["scores"]["gnina_cnn_affinity_kcal_mol"] = float(match.group(4))
+                cnn_score = optional_float(match.group(3))
+                cnn_affinity = optional_float(match.group(4))
+                if cnn_score is not None and cnn_affinity is not None:
+                    pose["scores"]["gnina_cnn_score"] = cnn_score
+                    pose["scores"]["gnina_cnn_affinity_kcal_mol"] = cnn_affinity
             poses.append(pose)
     if poses:
         return poses
     if engine == "gnina":
         # Last resort: per-pose "minimizedAffinity:" lines from verbose GNINA logs.
-        affinities = [
-            float(m.group(1))
-            for line in lines
-            if (m := _MINIMIZED_AFFINITY.search(line))
-        ]
+        affinities = []
+        for line in lines:
+            match = _MINIMIZED_AFFINITY.search(line)
+            if not match:
+                continue
+            affinity = optional_float(match.group(1))
+            if affinity is not None:
+                affinities.append(affinity)
         poses = [
             make_pose(engine, i + 1, score, log_path, "gnina_minimized_affinity")
             for i, score in enumerate(affinities)
@@ -256,7 +351,9 @@ def parse_scores(
     return poses
 
 
-def export_pose_coordinates(source: Path, poses: list[dict[str, Any]], output_dir: Path) -> None:
+def export_pose_coordinates(
+    source: Path, poses: list[dict[str, Any]], output_dir: Path
+) -> None:
     """Write one hash-bound PDBQT file per ranked pose.
 
     A docking output with multiple MODEL blocks is not a safe MD coordinate
@@ -282,12 +379,14 @@ def export_pose_coordinates(source: Path, poses: list[dict[str, Any]], output_di
         raise DockingError("Docking PDBQT has a MODEL block without ENDMDL.")
     if not models:
         if len(poses) != 1:
-            raise DockingError("Docking output has multiple ranked poses but no MODEL blocks.")
+            raise DockingError(
+                "Docking output has multiple ranked poses but no MODEL blocks."
+            )
         models = [text]
     if len(models) != len(poses):
         raise DockingError("Docking MODEL count does not match the ranked-pose count.")
     output_dir.mkdir(parents=True, exist_ok=True)
-    for index, (pose, model) in enumerate(zip(poses, models), start=1):
+    for index, (pose, model) in enumerate(zip(poses, models, strict=True), start=1):
         path = output_dir / f"pose_{index:03d}.pdbqt"
         path.write_text(model, encoding="utf-8")
         pose["coordinate_file"] = {
@@ -360,11 +459,23 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
     run = sub.add_parser("run")
     run.add_argument("--backend", choices=("auto", "gnina", "vina"), required=True)
-    run.add_argument("--profile", choices=("wsl2-gpu", "linux-gpu", "cpu-fallback", "container-gpu"), required=True)
+    run.add_argument(
+        "--profile", choices=("wsl2-gpu", "linux-gpu", "cpu-fallback", "container-gpu"), required=True
+    )
     run.add_argument("--receptor", required=True)
     run.add_argument("--ligand", required=True)
-    run.add_argument("--center", required=True)
-    run.add_argument("--size", required=True)
+    run.add_argument("--center")
+    run.add_argument("--size")
+    run.add_argument(
+        "--autobox-ligand",
+        help="derive the search box from this reference ligand (for example the co-crystal ligand) instead of --center/--size",
+    )
+    run.add_argument(
+        "--autobox-padding",
+        type=float,
+        default=4.0,
+        help="angstroms added on every side of the reference ligand (default: 4.0)",
+    )
     run.add_argument("--seed", type=int, required=True)
     run.add_argument("--environment-receipt", required=True)
     run.add_argument("--output-dir", type=Path, required=True)
@@ -376,8 +487,30 @@ def main() -> None:
         if not receptor.is_file() or not ligand.is_file():
             raise DockingError("Receptor and ligand input files are required")
         receipt = read_json(Path(args.environment_receipt))
-        center = parse_vector(args.center, "center")
-        size = parse_vector(args.size, "size")
+        explicit = args.center is not None and args.size is not None
+        if explicit == bool(args.autobox_ligand):
+            raise DockingError(
+                "Give either --center with --size or --autobox-ligand, not both and not neither."
+            )
+        if explicit:
+            center = parse_vector(args.center, "center")
+            size = parse_vector(args.size, "size")
+            box_basis: dict[str, Any] = {"basis": "explicit"}
+        else:
+            reference = Path(args.autobox_ligand).resolve()
+            if not reference.is_file():
+                raise DockingError("Reference ligand file is required for --autobox-ligand")
+            if args.autobox_padding <= 0:
+                raise DockingError("--autobox-padding must be greater than zero")
+            center, size = box_from_reference(reference, args.autobox_padding)
+            box_basis = {
+                "basis": "reference-ligand",
+                "reference_ligand": {
+                    "path": str(reference),
+                    "sha256": digest(reference),
+                    "padding_angstrom": args.autobox_padding,
+                },
+            }
         args.output_dir.mkdir(parents=True, exist_ok=True)
 
         if args.backend == "auto":
@@ -394,7 +527,9 @@ def main() -> None:
         runs = []
         for engine in route:
             executable = receipt_executable(receipt, engine)
-            attempt = run_engine(engine, executable, args, center, size, args.output_dir)
+            attempt = run_engine(
+                engine, executable, args, center, size, args.output_dir
+            )
             runs.append(attempt)
             if attempt["status"] == "completed":
                 break
@@ -414,7 +549,7 @@ def main() -> None:
                 {k: v for k, v in r.items() if k != "poses"} for r in runs
             ],
             "seed": args.seed,
-            "search_box": {"center": center, "size": size},
+            "search_box": {"center": center, "size": size, **box_basis},
             "environment_receipt": {
                 "path": str(Path(args.environment_receipt).resolve()),
                 "ready": receipt.get("ready"),
@@ -444,7 +579,7 @@ def main() -> None:
         )
     except DockingError as e:
         print(f"Error: {e}", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(1) from e
     print(f"Success! Data written to: {args.output_dir / 'docking_manifest.json'}")
     if not successful:
         raise SystemExit(1)
