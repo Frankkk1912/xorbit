@@ -9,6 +9,8 @@ _DSSP_STATES = {
     "B": ("#4575B4", "Beta bridge"), "E": ("#74ADD1", "Beta strand"),
     "G": ("#F46D43", "3-10 helix"), "I": ("#A50026", "Pi helix"),
     "T": ("#FDAE61", "Turn"), "S": ("#ABDDA4", "Bend"),
+    # DSSP 4 / `gmx dssp` additions: polyproline II and chain breaks.
+    "P": ("#8073AC", "PPII helix"), "=": ("#FFFFFF", "Chain break"),
 }
 
 def read_dssp(path):

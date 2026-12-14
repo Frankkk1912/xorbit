@@ -109,6 +109,63 @@ def parse_vector(value: str, name: str) -> list[float]:
     return vals
 
 
+def reference_ligand_atoms(path: Path) -> list[tuple[float, float, float]]:
+    """Heavy-atom coordinates of a reference ligand, for deriving a search box."""
+    suffix = path.suffix.lower()
+    atoms: list[tuple[float, float, float]] = []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if suffix in (".pdb", ".pdbqt", ".ent"):
+        for line in text.splitlines():
+            if not line.startswith(("ATOM", "HETATM")):
+                continue
+            element = line[76:78].strip().upper() or line[12:16].strip()[:1].upper()
+            if element in ("H", "HD", "HS"):
+                continue
+            try:
+                atoms.append(
+                    (float(line[30:38]), float(line[38:46]), float(line[46:54]))
+                )
+            except ValueError as error:
+                raise DockingError(
+                    f"Reference ligand has an unreadable coordinate line: {line[:30]}"
+                ) from error
+    elif suffix in (".sdf", ".mol"):
+        lines = text.splitlines()
+        if len(lines) < 4:
+            raise DockingError("Reference ligand SDF is too short to read.")
+        try:
+            count = int(lines[3][:3])
+        except ValueError as error:
+            raise DockingError("Reference ligand SDF has no readable counts line.") from error
+        for line in lines[4 : 4 + count]:
+            fields = line.split()
+            if len(fields) < 4:
+                raise DockingError("Reference ligand SDF has a malformed atom block.")
+            if fields[3].upper() == "H":
+                continue
+            atoms.append((float(fields[0]), float(fields[1]), float(fields[2])))
+    else:
+        raise DockingError(
+            "Reference ligand must be a PDB, PDBQT, SDF, or MOL file."
+        )
+    if not atoms:
+        raise DockingError("Reference ligand contains no heavy atoms.")
+    return atoms
+
+
+def box_from_reference(path: Path, padding: float) -> tuple[list[float], list[float]]:
+    """Bounding box of the reference ligand, padded on every side."""
+    atoms = reference_ligand_atoms(path)
+    center: list[float] = []
+    size: list[float] = []
+    for axis in range(3):
+        values = [atom[axis] for atom in atoms]
+        low, high = min(values), max(values)
+        center.append(round((low + high) / 2, 3))
+        size.append(round(high - low + 2 * padding, 3))
+    return center, size
+
+
 def optional_float(value: str | None) -> float | None:
     try:
         return float(value) if value is not None else None
@@ -407,8 +464,18 @@ def main() -> None:
     )
     run.add_argument("--receptor", required=True)
     run.add_argument("--ligand", required=True)
-    run.add_argument("--center", required=True)
-    run.add_argument("--size", required=True)
+    run.add_argument("--center")
+    run.add_argument("--size")
+    run.add_argument(
+        "--autobox-ligand",
+        help="derive the search box from this reference ligand (for example the co-crystal ligand) instead of --center/--size",
+    )
+    run.add_argument(
+        "--autobox-padding",
+        type=float,
+        default=4.0,
+        help="angstroms added on every side of the reference ligand (default: 4.0)",
+    )
     run.add_argument("--seed", type=int, required=True)
     run.add_argument("--environment-receipt", required=True)
     run.add_argument("--output-dir", type=Path, required=True)
@@ -420,8 +487,30 @@ def main() -> None:
         if not receptor.is_file() or not ligand.is_file():
             raise DockingError("Receptor and ligand input files are required")
         receipt = read_json(Path(args.environment_receipt))
-        center = parse_vector(args.center, "center")
-        size = parse_vector(args.size, "size")
+        explicit = args.center is not None and args.size is not None
+        if explicit == bool(args.autobox_ligand):
+            raise DockingError(
+                "Give either --center with --size or --autobox-ligand, not both and not neither."
+            )
+        if explicit:
+            center = parse_vector(args.center, "center")
+            size = parse_vector(args.size, "size")
+            box_basis: dict[str, Any] = {"basis": "explicit"}
+        else:
+            reference = Path(args.autobox_ligand).resolve()
+            if not reference.is_file():
+                raise DockingError("Reference ligand file is required for --autobox-ligand")
+            if args.autobox_padding <= 0:
+                raise DockingError("--autobox-padding must be greater than zero")
+            center, size = box_from_reference(reference, args.autobox_padding)
+            box_basis = {
+                "basis": "reference-ligand",
+                "reference_ligand": {
+                    "path": str(reference),
+                    "sha256": digest(reference),
+                    "padding_angstrom": args.autobox_padding,
+                },
+            }
         args.output_dir.mkdir(parents=True, exist_ok=True)
 
         if args.backend == "auto":
@@ -460,7 +549,7 @@ def main() -> None:
                 {k: v for k, v in r.items() if k != "poses"} for r in runs
             ],
             "seed": args.seed,
-            "search_box": {"center": center, "size": size},
+            "search_box": {"center": center, "size": size, **box_basis},
             "environment_receipt": {
                 "path": str(Path(args.environment_receipt).resolve()),
                 "ready": receipt.get("ready"),

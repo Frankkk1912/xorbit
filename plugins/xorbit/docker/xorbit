@@ -25,6 +25,7 @@ declare -A SCRIPTS=(
 declare -A TOOLS=(
 	[obabel]="obabel"
 	[pdb2gmx]="gmx pdb2gmx"
+	[make_ndx]="gmx make_ndx"
 )
 
 usage() {
@@ -49,6 +50,7 @@ Commands (each forwards its arguments to one packaged skill script):
 Preparation tools (arguments are passed through unchanged):
   obabel            Open Babel: convert formats, add hydrogens, write PDBQT
   pdb2gmx           gmx pdb2gmx: protein topology; review termini and protonation first
+  make_ndx          gmx make_ndx: index groups, for example a merged Protein_LIG group
 
   image             print this image's version, revision and lock hashes
   commands          list the commands above with their scripts (tab-separated)

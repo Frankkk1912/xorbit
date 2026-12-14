@@ -22,6 +22,7 @@ const pythonSuites = [
   ...(includeDeferred ? deferredPythonSuites : []),
   'ligand-parameterization',
   'md-simulation-run',
+  'md-simulation-plotting',
 ];
 if (!includeDeferred) {
   process.stderr.write(

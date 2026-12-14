@@ -28,6 +28,23 @@ uv run scripts/docking_run.py run --backend auto --profile wsl2-gpu --receptor r
   --environment-receipt environment_receipt.json --output-dir docking
 ```
 
+When a co-crystal ligand or another reference pose defines the pocket, derive
+the box from it instead of typing six numbers, so the manifest records where the
+pocket came from:
+
+```bash
+uv run scripts/docking_run.py run --backend auto --profile container-gpu --receptor receptor.pdbqt \
+  --ligand ligand.pdbqt --autobox-ligand crystal_ligand.pdb --autobox-padding 4 --seed 7 \
+  --environment-receipt environment_receipt.json --output-dir docking
+```
+
+The runner computes the box itself from the reference heavy atoms rather than
+delegating to GNINA's `--autobox_ligand`, so the same box is recorded, reused by
+a Vina fallback, and reproducible from the manifest. `search_box.basis` is
+`reference-ligand` with the reference path, its SHA256, and the padding, or
+`explicit` when `--center`/`--size` were given. Exactly one of the two forms is
+accepted.
+
 Outputs are `docking_manifest.json`, `ranked_poses.json`, raw engine output,
 `individual-poses/pose_###.pdbqt`, `docking_report.md`, and a command log.
 Each normalized pose has a `coordinate_file` path and SHA256 for one individual
@@ -40,6 +57,9 @@ never described as experimental affinities.
 - v1 executes protein-small-molecule docking only. PPI must use an explicitly
   selected specialized backend and records a no-run route here.
 - A backend fallback never regenerates the search box or scientific inputs.
+- The search box is either explicit numbers or a hash-bound reference ligand;
+  the manifest always records which, so a reviewer can tell a measured pocket
+  from a typed one.
 - The receipt must be schema `1.1`, `ready: true`, profile-matched, no older
   than seven days, and prove the selected engine is available at an existing
   absolute executable path. The runner uses that receipt-bound path instead of
