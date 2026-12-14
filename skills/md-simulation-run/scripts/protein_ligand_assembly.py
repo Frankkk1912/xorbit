@@ -7,6 +7,11 @@ from pathlib import Path
 ROOT = Path(__file__).parent
 COMPOSE = ROOT / "protein_ligand_composition.py"
 
+# Docker profiles run GROMACS in the digest-pinned GPU image. Native profiles run
+# inside an XORBIT runtime image and use the gmx that the receipt verified.
+DOCKER_PROFILES = ("wsl2-gpu", "linux-gpu")
+NATIVE_PROFILES = ("container-gpu", "cpu-fallback")
+
 class AssemblyError(ValueError): pass
 
 def load(path):
@@ -42,6 +47,11 @@ def validate_receipt(receipt_path, profile):
     try: created=dt.datetime.fromisoformat(receipt["created_at"].replace("Z","+00:00"))
     except Exception as exc: raise AssemblyError("Environment receipt has invalid created_at.") from exc
     if dt.datetime.now(dt.timezone.utc)-created.astimezone(dt.timezone.utc)>dt.timedelta(days=7): raise AssemblyError("Environment receipt is older than seven days.")
+    if profile in NATIVE_PROFILES:
+        gmx=receipt.get("report",{}).get("tools",{}).get("gmx",{}); gmx_path=Path(gmx.get("path") or "")
+        if not gmx.get("available") or not gmx_path.is_absolute() or not gmx_path.is_file() or not os.access(gmx_path,os.X_OK): raise AssemblyError("Environment receipt does not bind an executable native GROMACS path.")
+        if profile=="container-gpu" and (receipt.get("report",{}).get("native_gromacs",{}).get("enabled") is not True or receipt.get("report",{}).get("gpu",{}).get("returncode")!=0): raise AssemblyError("Environment receipt does not verify a GPU-enabled native GROMACS and a visible NVIDIA GPU.")
+        return receipt, str(gmx_path.resolve()), None
     docker=receipt.get("report",{}).get("tools",{}).get("docker",{}); image=receipt.get("report",{}).get("gromacs_container",{})
     docker_path=Path(docker.get("path", "")); digest=image.get("digest")
     if not docker.get("available") or not docker_path.is_absolute() or not docker_path.is_file() or not os.access(docker_path,os.X_OK): raise AssemblyError("Environment receipt does not bind an executable Docker path.")
@@ -51,18 +61,23 @@ def validate_receipt(receipt_path, profile):
 def build_plan(args):
     system_path=require(args.system_plan,"system preparation plan"); system=load(system_path)
     if system.get("artifact_type")!="protein_ligand_system_preparation_plan": raise AssemblyError("System preparation plan is unsupported.")
-    receipt_path=receipt_from_system_plan(system); receipt, _, digest=validate_receipt(receipt_path,args.profile)
+    receipt_path=receipt_from_system_plan(system); receipt, executable, digest=validate_receipt(receipt_path,args.profile)
     protein=require(args.protein_preparation,"reviewed protein preparation"); alignment=require(args.alignment_report,"ligand alignment report"); ligand=require(args.ligand_topology,"ligand topology"); em=require(args.em_mdp,"EM MDP"); ions=require(args.ions_mdp,"ions MDP")
     reviewed=load(protein); aligned=load(alignment)
     if reviewed.get("status")!="reviewed" or reviewed.get("artifact_type")!="reviewed_protein_preparation": raise AssemblyError("Reviewed protein preparation is required.")
     if float(aligned.get("heavy_atom_rmsd_nm",99))>0.01: raise AssemblyError("Ligand pose alignment RMSD exceeds 0.01 nm.")
     if args.preion_maxwarn and not args.preion_warning_rationale: raise AssemblyError("A pre-ionization warning allowance requires a reviewed rationale.")
-    data={"schema_version":"1.0","artifact_type":"protein_ligand_assembly_plan","created_at":stamp(),"profile":args.profile,"work_dir":str(args.work_dir.resolve()),"inputs":{"system_plan":ref(system_path),"protein_preparation":ref(protein),"alignment_report":ref(alignment),"ligand_topology":ref(ligand),"ions_mdp":ref(ions),"em_mdp":ref(em),"environment_receipt":ref(receipt_path)},"parameters":{"box_shape":system.get("parameters",{}).get("box_shape"),"box_distance_nm":system.get("parameters",{}).get("box_distance_nm"),"salt_molar":system.get("parameters",{}).get("salt_molar"),"preion_maxwarn":args.preion_maxwarn,"preion_warning_rationale":args.preion_warning_rationale},"gromacs_image_digest":digest,"commands":[["gmx","editconf","-f","complex.gro","-o","boxed.gro","-c","-d",str(system["parameters"]["box_distance_nm"]),"-bt",system["parameters"]["box_shape"]],["gmx","solvate","-cp","boxed.gro","-cs","spc216.gro","-o","solvated.gro","-p","topol.top"],["gmx","grompp","-f","ions.mdp","-c","solvated.gro","-p","topol.top","-o","ions.tpr","-maxwarn",str(args.preion_maxwarn)],["gmx","genion","-s","ions.tpr","-o","complex_ions.gro","-p","topol.top","-pname","NA","-nname","CL","-neutral","-conc",str(system["parameters"]["salt_molar"])],["gmx","grompp","-f","em.mdp","-c","complex_ions.gro","-p","topol.top","-o","em.tpr"]]}
+    data={"schema_version":"1.0","artifact_type":"protein_ligand_assembly_plan","created_at":stamp(),"profile":args.profile,"work_dir":str(args.work_dir.resolve()),"inputs":{"system_plan":ref(system_path),"protein_preparation":ref(protein),"alignment_report":ref(alignment),"ligand_topology":ref(ligand),"ions_mdp":ref(ions),"em_mdp":ref(em),"environment_receipt":ref(receipt_path)},"parameters":{"box_shape":system.get("parameters",{}).get("box_shape"),"box_distance_nm":system.get("parameters",{}).get("box_distance_nm"),"salt_molar":system.get("parameters",{}).get("salt_molar"),"preion_maxwarn":args.preion_maxwarn,"preion_warning_rationale":args.preion_warning_rationale},"gromacs_image_digest":digest,**({"gromacs_executable":executable,"gromacs_version":receipt.get("report",{}).get("tools",{}).get("gmx",{}).get("version")} if args.profile in NATIVE_PROFILES else {}),"commands":[["gmx","editconf","-f","complex.gro","-o","boxed.gro","-c","-d",str(system["parameters"]["box_distance_nm"]),"-bt",system["parameters"]["box_shape"]],["gmx","solvate","-cp","boxed.gro","-cs","spc216.gro","-o","solvated.gro","-p","topol.top"],["gmx","grompp","-f","ions.mdp","-c","solvated.gro","-p","topol.top","-o","ions.tpr","-maxwarn",str(args.preion_maxwarn)],["gmx","genion","-s","ions.tpr","-o","complex_ions.gro","-p","topol.top","-pname","NA","-nname","CL","-neutral","-conc",str(system["parameters"]["salt_molar"])],["gmx","grompp","-f","em.mdp","-c","complex_ions.gro","-p","topol.top","-o","em.tpr"]]}
     data["plan_sha256"]=plan_hash(data); return data
 
 def docker_command(receipt,docker,digest,work,gmx):
     # -i is required for the deterministic SOL selection supplied to genion.
     return [docker,"run","--rm","-i","--user",f"{os.getuid()}:{os.getgid()}","--gpus","all","-v",f"{work}:/work","-w","/work",digest,*gmx]
+
+def gromacs_command(profile,receipt,executable,digest,work,gmx):
+    # Native profiles run the receipt-bound gmx directly in the work directory.
+    if profile in NATIVE_PROFILES: return [executable,*gmx[1:]]
+    return docker_command(receipt,executable,digest,work,gmx)
 
 def molecule_counts(topology):
     lines=Path(topology).read_text(encoding="utf-8").splitlines(); start=None
@@ -90,6 +105,7 @@ def execute(args):
         if ref(path)!=plan["inputs"][label]: raise AssemblyError(f"{label} does not match the assembly plan.")
     system=load(args.system_plan); receipt_path=receipt_from_system_plan(system); receipt,docker,digest=validate_receipt(receipt_path,plan["profile"])
     if ref(receipt_path)!=plan["inputs"]["environment_receipt"] or digest!=plan["gromacs_image_digest"]: raise AssemblyError("Environment receipt does not match the assembly plan.")
+    if plan["profile"] in NATIVE_PROFILES and docker!=plan.get("gromacs_executable"): raise AssemblyError("Receipt-bound native GROMACS path does not match the assembly plan.")
     composed=work/"composition.json"
     compose=[sys.executable,str(COMPOSE),"--protein-preparation",str(args.protein_preparation),"--alignment-report",str(args.alignment_report),"--ligand-topology",str(args.ligand_topology),"--output-dir",str(work),"--output",str(composed)]
     result=subprocess.run(compose,text=True,capture_output=True,check=False)
@@ -103,8 +119,8 @@ def execute(args):
         target.write_bytes(Path(source).read_bytes())
     expected=["boxed.gro","solvated.gro","ions.tpr","complex_ions.gro","em.tpr"]
     for index,gmx in enumerate(plan["commands"]):
-        command=docker_command(receipt,docker,digest,work,gmx)
-        result=subprocess.run(command,input="SOL\n" if gmx[1]=="genion" else None,text=True,capture_output=True,check=False)
+        command=gromacs_command(plan["profile"],receipt,docker,digest,work,gmx)
+        result=subprocess.run(command,cwd=work,input="SOL\n" if gmx[1]=="genion" else None,text=True,capture_output=True,check=False)
         log=work/f"assembly_{index + 1:02d}_{gmx[1]}.log"; log.write_text(result.stdout+"\n--- STDERR ---\n"+result.stderr,encoding="utf-8")
         records.append({"step":gmx[1],"command":command,"returncode":result.returncode,"log":{"path":str(log.resolve()),"sha256":sha(log)}})
         if result.returncode:
@@ -116,7 +132,7 @@ def execute(args):
     rows=(work/"complex_ions.gro").read_text(encoding="utf-8").splitlines()
     try: atom_count=int(rows[1])
     except Exception as exc: raise AssemblyError("Final GRO has invalid atom count.") from exc
-    receipt_doc={"schema_version":"1.0","artifact_type":"protein_ligand_assembly_receipt","created_at":stamp(),"status":"completed","plan":{"path":str(Path(args.plan).resolve()),"sha256":sha(args.plan)},"gromacs_image_digest":digest,"commands":records,"system":{"atom_count":atom_count,"molecule_counts":molecule_counts(work/"topol.top")},"artifacts":artifacts}
+    receipt_doc={"schema_version":"1.0","artifact_type":"protein_ligand_assembly_receipt","created_at":stamp(),"status":"completed","plan":{"path":str(Path(args.plan).resolve()),"sha256":sha(args.plan)},"gromacs_image_digest":digest,**({"gromacs_executable":docker} if plan["profile"] in NATIVE_PROFILES else {}),"commands":records,"system":{"atom_count":atom_count,"molecule_counts":molecule_counts(work/"topol.top")},"artifacts":artifacts}
     write(args.output,receipt_doc); print(f"Success! Data written to: {args.output}")
 
 def verify(args):
@@ -128,7 +144,7 @@ def verify(args):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest="cmd",required=True)
-    q=sub.add_parser("plan"); q.add_argument("--system-plan",type=Path,required=True); q.add_argument("--protein-preparation",type=Path,required=True); q.add_argument("--alignment-report",type=Path,required=True); q.add_argument("--ligand-topology",type=Path,required=True); q.add_argument("--ions-mdp",type=Path,required=True); q.add_argument("--em-mdp",type=Path,required=True); q.add_argument("--work-dir",type=Path,required=True); q.add_argument("--profile",choices=("wsl2-gpu","linux-gpu"),required=True); q.add_argument("--preion-maxwarn",type=int,default=0); q.add_argument("--preion-warning-rationale"); q.add_argument("--output",type=Path,required=True)
+    q=sub.add_parser("plan"); q.add_argument("--system-plan",type=Path,required=True); q.add_argument("--protein-preparation",type=Path,required=True); q.add_argument("--alignment-report",type=Path,required=True); q.add_argument("--ligand-topology",type=Path,required=True); q.add_argument("--ions-mdp",type=Path,required=True); q.add_argument("--em-mdp",type=Path,required=True); q.add_argument("--work-dir",type=Path,required=True); q.add_argument("--profile",choices=(*DOCKER_PROFILES,*NATIVE_PROFILES),required=True); q.add_argument("--preion-maxwarn",type=int,default=0); q.add_argument("--preion-warning-rationale"); q.add_argument("--output",type=Path,required=True)
     e=sub.add_parser("assemble"); e.add_argument("--plan",type=Path,required=True); e.add_argument("--system-plan",type=Path,required=True); e.add_argument("--protein-preparation",type=Path,required=True); e.add_argument("--alignment-report",type=Path,required=True); e.add_argument("--ligand-topology",type=Path,required=True); e.add_argument("--ions-mdp",type=Path,required=True); e.add_argument("--em-mdp",type=Path,required=True); e.add_argument("--output",type=Path,required=True)
     v=sub.add_parser("verify"); v.add_argument("--receipt",type=Path,required=True)
     a=p.parse_args()

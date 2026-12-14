@@ -20,6 +20,7 @@ args = sys.argv[1:]
 if args == ["commands"]:
     print("dock\\tdocking-simulation-run/scripts/docking_run.py")
     print("environment\\tmolecular-modeling-environment/scripts/molecular_modeling_environment.py")
+    print("pdb2gmx\\ttool:gmx pdb2gmx")
     raise SystemExit(0)
 if args[:2] == ["environment", "verify"]:
     out = pathlib.Path(args[args.index("--output-dir") + 1]); out.mkdir(parents=True, exist_ok=True)
@@ -29,6 +30,8 @@ if args[:2] == ["environment", "verify"]:
     raise SystemExit(0)
 if "--sleep" in args:
     time.sleep(float(args[args.index("--sleep") + 1]))
+if "--echo-stdin" in args:
+    print("stdin=" + sys.stdin.read())
 if "--fail" in args:
     print("planned failure", file=sys.stderr)
     raise SystemExit(7)
@@ -88,7 +91,7 @@ class ServerTests(unittest.TestCase):
                 return await client.list_tools()
 
         tools = {tool.name: tool for tool in asyncio.run(run()).tools}
-        self.assertEqual(set(tools), {"image_info", "environment_verify", "list_skills", "read_skill", "command_help", "run_command", "job_status", "list_jobs", "cancel_job", "list_files", "read_text_file", "write_text_file"})
+        self.assertEqual(set(tools), {"image_info", "environment_verify", "list_skills", "read_skill", "command_help", "run_command", "job_status", "list_jobs", "cancel_job", "list_files", "read_text_file", "write_text_file", "list_commands"})
         self.assertTrue(tools["read_skill"].annotations.read_only_hint)
         self.assertFalse(tools["run_command"].annotations.read_only_hint)
 
@@ -122,6 +125,15 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((failed["exit_code"], failed["succeeded"]), (7, False))
         self.assertIn("planned failure", failed["stderr"])
         self.assertIn("Unknown command 'shell'", self.error("run_command", {"command": "shell", "args": []}))
+        answered = self.value("run_command", {"command": "pdb2gmx", "args": ["--echo-stdin"], "stdin": "1\n0\n"})
+        self.assertIn("stdin=1\n0\n", answered["stdout"])
+        self.assertIn("stdin=\n", self.value("run_command", {"command": "dock", "args": ["--echo-stdin"]})["stdout"])
+        self.assertIn("foreground", self.error("run_command", {"command": "dock", "args": [], "background": True, "stdin": "x"}))
+
+    def test_commands_are_listed_with_their_kind(self):
+        listed = {item["command"]: item for item in self.value("list_commands")}
+        self.assertEqual(listed["pdb2gmx"], {"command": "pdb2gmx", "kind": "preparation tool", "runs": "gmx pdb2gmx"})
+        self.assertEqual(listed["dock"]["kind"], "skill script")
         self.assertIn("background=true", self.error("run_command", {"command": "dock", "args": ["--sleep", "5"], "timeout_seconds": 1}))
 
     def wait_for(self, job_id, states):
