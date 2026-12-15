@@ -389,6 +389,37 @@ class FinalizeTests(unittest.TestCase):
             for field in ("ligand_identity", "net_charge", "topology", "coordinates", "validation"):
                 self.assertIn(field, validated)
 
+    @staticmethod
+    def write_topology(path, charges):
+        rows = "".join(
+            f" {index:3d}  ca  1  LIG  C{index}  {index}  {charge:9.6f}  12.011\n"
+            for index, charge in enumerate(charges, start=1)
+        )
+        path.write_text("[ moleculetype ]\nLIG 3\n\n[ atoms ]\n; nr type resnr residue atom cgnr charge mass\n" + rows)
+
+    def test_finalize_refuses_a_topology_whose_charges_contradict_the_net_charge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            receipt = self.make_receipt(root)  # net_charge -1
+            self.write_topology(root / "LIG.itp", [0.5, 0.5])
+            (root / "LIG.gro").write_text("LIG\n")
+            result = run_cli("finalize", "--receipt", str(receipt), "--topology", str(root / "LIG.itp"), "--coordinates", str(root / "LIG.gro"), "--charges-verified", "--output", str(root / "out.json"), check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("+1.0000", result.stderr)
+            self.assertIn("-1", result.stderr)
+            self.assertFalse((root / "out.json").exists())
+
+    def test_finalize_records_a_matching_charge_sum(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            receipt = self.make_receipt(root)
+            self.write_topology(root / "LIG.itp", [-0.6, 0.1, -0.5])
+            (root / "LIG.gro").write_text("LIG\n")
+            run_cli("finalize", "--receipt", str(receipt), "--topology", str(root / "LIG.itp"), "--coordinates", str(root / "LIG.gro"), "--charges-verified", "--output", str(root / "out.json"))
+            record = json.loads((root / "out.json").read_text())
+            self.assertEqual(record["topology_charge_sum"], -1.0)
+            self.assertTrue(any("charges sum to" in check for check in record["validation"]["checks"]))
+
     def test_finalize_rejects_missing_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

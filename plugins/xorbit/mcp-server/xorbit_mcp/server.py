@@ -240,8 +240,27 @@ def run_command(command: str, args: list[str], background: bool = False, timeout
     try:
         result = subprocess.run(argv, cwd=workspace(), text=True, capture_output=True, timeout=timeout_seconds, check=False, **({"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}))
     except subprocess.TimeoutExpired as exc:
+        record_command(command, argv, stdin=stdin, outcome={"state": "timed_out", "timeout_seconds": timeout_seconds})
         raise ToolError(f"'{command}' did not finish in {timeout_seconds} s and was stopped. Run it again with background=true.") from exc
+    record_command(command, argv, stdin=stdin, outcome={"state": "completed", "exit_code": result.returncode})
     return {"exit_code": result.returncode, "succeeded": result.returncode == 0, "stdout": tail(result.stdout), "stderr": tail(result.stderr)}
+
+
+def record_command(command: str, argv: list[str], *, stdin: str | None, outcome: dict[str, Any]) -> None:
+    """Append one line to `.xorbit/command-log.jsonl`.
+
+    Skill scripts write their own receipts, but a pass-through tool such as
+    `obabel` or `pdb2gmx` leaves nothing behind. This log is what was run in
+    this project folder, in order, whoever ran it.
+    """
+    entry = {"at": now(), "command": command, "argv": argv, "stdin": stdin, **outcome}
+    try:
+        log = jobs_dir().parent / "command-log.jsonl"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass  # A command that ran must not fail because its log could not be written.
 
 
 def start_job(command: str, argv: list[str]) -> dict[str, Any]:
@@ -254,6 +273,7 @@ def start_job(command: str, argv: list[str]) -> dict[str, Any]:
         process = subprocess.Popen(wrapper, cwd=workspace(), stdout=out, stderr=err, stdin=subprocess.DEVNULL, start_new_session=True)
     record = {"job_id": job_id, "command": command, "argv": argv[1:], "pid": process.pid, "started_at": now()}
     (folder / "job.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    record_command(command, argv, stdin=None, outcome={"state": "started", "job_id": job_id})
     return {**record, "state": "running", "logs": str(folder.relative_to(workspace()))}
 
 

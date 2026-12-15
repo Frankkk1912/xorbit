@@ -130,6 +130,21 @@ class ServerTests(unittest.TestCase):
         self.assertIn("stdin=\n", self.value("run_command", {"command": "dock", "args": ["--echo-stdin"]})["stdout"])
         self.assertIn("foreground", self.error("run_command", {"command": "dock", "args": [], "background": True, "stdin": "x"}))
 
+    def test_every_run_leaves_a_line_in_the_command_log(self):
+        """A pass-through tool writes no receipt of its own, so the log is the record."""
+        self.value("run_command", {"command": "pdb2gmx", "args": ["--echo-stdin"], "stdin": "1\n0\n"})
+        self.value("run_command", {"command": "dock", "args": ["--fail"]})
+        job = self.value("run_command", {"command": "dock", "args": ["--sleep", "0.1"], "background": True})
+        log = self.work / ".xorbit" / "command-log.jsonl"
+        entries = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual([entry["command"] for entry in entries], ["pdb2gmx", "dock", "dock"])
+        self.assertEqual(entries[0]["argv"][-1], "--echo-stdin")
+        self.assertIn("pdb2gmx", entries[0]["argv"])
+        self.assertEqual(entries[0]["stdin"], "1\n0\n")
+        self.assertEqual(entries[1]["exit_code"], 7)
+        self.assertEqual(entries[2]["job_id"], job["job_id"])
+        self.assertTrue(all(entry["at"] for entry in entries))
+
     def test_commands_are_listed_with_their_kind(self):
         listed = {item["command"]: item for item in self.value("list_commands")}
         self.assertEqual(listed["pdb2gmx"], {"command": "pdb2gmx", "kind": "preparation tool", "runs": "gmx pdb2gmx"})

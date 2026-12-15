@@ -47,6 +47,8 @@ class AssemblyPlanTests(unittest.TestCase):
             output = root / "assembly.json"
             fail = self.invoke(ASSEMBLY,"plan","--system-plan",system_plan,"--protein-preparation",protein,"--alignment-report",aligned,"--ligand-topology",ligand,"--ions-mdp",ions,"--em-mdp",em,"--work-dir",root/"work","--profile","wsl2-gpu","--preion-maxwarn","1","--output",output,check=False)
             self.assertNotEqual(fail.returncode,0); self.assertIn("rationale",fail.stderr)
+            blanket = self.invoke(ASSEMBLY,"plan","--system-plan",system_plan,"--protein-preparation",protein,"--alignment-report",aligned,"--ligand-topology",ligand,"--ions-mdp",ions,"--em-mdp",em,"--work-dir",root/"work","--profile","wsl2-gpu","--preion-maxwarn","99","--preion-warning-rationale","Ignore everything.","--output",output,check=False)
+            self.assertNotEqual(blanket.returncode,0); self.assertIn("between 0 and 2",blanket.stderr); self.assertFalse(output.exists())
             good = self.invoke(ASSEMBLY,"plan","--system-plan",system_plan,"--protein-preparation",protein,"--alignment-report",aligned,"--ligand-topology",ligand,"--ions-mdp",ions,"--em-mdp",em,"--work-dir",root/"work","--profile","wsl2-gpu","--preion-maxwarn","1","--preion-warning-rationale","Reviewed pre-ionization net charge warning.","--output",output)
             self.assertEqual(good.returncode,0,good.stderr)
             plan = json.loads(output.read_text())

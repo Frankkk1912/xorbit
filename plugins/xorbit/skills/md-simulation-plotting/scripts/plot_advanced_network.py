@@ -1,90 +1,54 @@
-import numpy as np
+"""C-alpha contact frequency and dynamic cross-correlation matrices."""
+
+from __future__ import annotations
+
 import matplotlib.pyplot as plt
-import csv
+import numpy as np
+
 import md_style
 
-def read_matrix_csv(filepath):
-    """Read a CSV/TXT square matrix into a numpy array."""
-    data = []
-    with open(filepath, 'r') as f:
-        # Check if comma or space separated
-        first_line = f.readline()
-        delimiter = ',' if ',' in first_line else None
-        f.seek(0)
-        
-        reader = csv.reader(f, delimiter=delimiter) if delimiter else csv.reader(f, delimiter=' ')
-        for row in reader:
-            if not row or row[0].startswith('#'):
-                continue
-            # Filter out empty strings from multiple spaces
-            row_vals = [float(v) for v in row if v.strip() != '']
-            data.append(row_vals)
-    return np.array(data)
 
-def plot_tier4_network(sys1_contact, sys2_contact, sys1_dccm, sys2_dccm, 
-                       output_name="tier4_network", sys1_label="System 1", sys2_label="System 2",
-                       network_xlabel="Residue i", network_ylabel="Residue j"):
-    """
-    Generate Tier 4: Global Dynamics Network.
-    If sys2_contact or sys2_dccm is None, it plots a 1x2 panel instead of 2x2.
-    """
-    is_single = (sys2_contact is None) or (sys2_dccm is None)
+def read_matrix_csv(filepath):
+    """Read a comma- or space-separated square matrix."""
+    with open(filepath, encoding="utf-8") as handle:
+        first = handle.readline()
+    matrix = np.loadtxt(filepath, delimiter="," if "," in first else None, comments="#")
+    matrix = np.atleast_2d(matrix)
+    if matrix.shape[0] != matrix.shape[1]:
+        raise ValueError(f"{filepath} is not a square matrix.")
+    return matrix
+
+
+def plot_network(contacts, dccms, labels, xlabel="Residue position", ylabel="Residue position"):
+    """Contact maps on the top row (or left), DCCM below (or right)."""
     md_style.set_style()
-    
-    mat1_c = read_matrix_csv(sys1_contact)
-    mat1_d = read_matrix_csv(sys1_dccm)
-    
-    if not is_single:
-        mat2_c = read_matrix_csv(sys2_contact)
-        mat2_d = read_matrix_csv(sys2_dccm)
-    
-    if is_single:
-        fig, axes = plt.subplots(1, 2, figsize=(6.8, 3.2), layout="constrained")
-        ax_c1 = axes[0]
-        ax_d1 = axes[1]
+    systems = len(contacts)
+    contact = [read_matrix_csv(path) for path in contacts]
+    dccm = [read_matrix_csv(path) for path in dccms]
+    if systems == 1:
+        fig, axes = plt.subplots(1, 2, figsize=(7.0, 3.1), layout="constrained")
+        grid = [[axes[0]], [axes[1]]]
     else:
-        fig, axes = plt.subplots(2, 2, figsize=(7.2, 6.0), layout="constrained")
-        ax_c1 = axes[0, 0]
-        ax_c2 = axes[0, 1]
-        ax_d1 = axes[1, 0]
-        ax_d2 = axes[1, 1]
-    
-    # ---------------------------------------------------------
-    # Panel(s): Contact Maps (Top row, or left)
-    # ---------------------------------------------------------
-    cmap_contact = 'Blues'
-    
-    im_c1 = ax_c1.imshow(mat1_c, cmap=cmap_contact, origin='lower', vmin=0, vmax=1)
-    ax_c1.set_title(f"A. {sys1_label} Contact Map", fontweight='bold', loc='left')
-    ax_c1.set_xlabel(network_xlabel)
-    ax_c1.set_ylabel(network_ylabel)
-    fig.colorbar(im_c1, ax=ax_c1, fraction=0.046, pad=0.04, label="Contact Probability")
-    
-    if not is_single:
-        im_c2 = ax_c2.imshow(mat2_c, cmap=cmap_contact, origin='lower', vmin=0, vmax=1)
-        ax_c2.set_title(f"B. {sys2_label} Contact Map", fontweight='bold', loc='left')
-        ax_c2.set_xlabel(network_xlabel)
-        ax_c2.set_ylabel(network_ylabel)
-        fig.colorbar(im_c2, ax=ax_c2, fraction=0.046, pad=0.04, label="Contact Probability")
-    
-    # ---------------------------------------------------------
-    # Panel(s): DCCM Matrices (Bottom row, or right)
-    # ---------------------------------------------------------
-    cmap_dccm = 'RdBu_r'
-    
-    title_d1 = "B." if is_single else "C."
-    im_d1 = ax_d1.imshow(mat1_d, cmap=cmap_dccm, origin='lower', vmin=-1, vmax=1)
-    ax_d1.set_title(f"{title_d1} {sys1_label} DCCM", fontweight='bold', loc='left')
-    ax_d1.set_xlabel(network_xlabel)
-    ax_d1.set_ylabel(network_ylabel)
-    fig.colorbar(im_d1, ax=ax_d1, fraction=0.046, pad=0.04, label="Cross-Correlation")
-    
-    if not is_single:
-        im_d2 = ax_d2.imshow(mat2_d, cmap=cmap_dccm, origin='lower', vmin=-1, vmax=1)
-        ax_d2.set_title(f"D. {sys2_label} DCCM", fontweight='bold', loc='left')
-        ax_d2.set_xlabel(network_xlabel)
-        ax_d2.set_ylabel(network_ylabel)
-        fig.colorbar(im_d2, ax=ax_d2, fraction=0.046, pad=0.04, label="Cross-Correlation")
-    
-    md_style.save_pub_py(fig, output_name)
-    plt.close(fig)
+        fig, axes = plt.subplots(2, 2, figsize=(7.0, 6.0), layout="constrained")
+        grid = [list(axes[0]), list(axes[1])]
+
+    letters = iter("abcd")
+    rows = [
+        (grid[0], contact, "Blues", 0, 1, "Contact frequency"),
+        (grid[1], dccm, "RdBu_r", -1, 1, "Cross-correlation"),
+    ]
+    for row_axes, matrices, cmap, low, high, title in rows:
+        image = None
+        for ax, matrix, label in zip(row_axes, matrices, labels):
+            size = matrix.shape[0]
+            image = ax.imshow(
+                matrix, cmap=cmap, origin="lower", vmin=low, vmax=high,
+                extent=[0.5, size + 0.5, 0.5, size + 0.5], interpolation="none",
+            )
+            ax.set_xlabel(xlabel)
+            ax.set_ylabel(ylabel)
+            md_style.panel_label(ax, next(letters), label if systems > 1 else "")
+        colorbar = fig.colorbar(image, ax=row_axes, shrink=0.85, pad=0.02)
+        colorbar.set_label(title)
+        colorbar.outline.set_linewidth(0.5)
+    return fig, {"contact_scale": [0, 1], "dccm_scale": [-1, 1]}

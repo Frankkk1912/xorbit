@@ -3,6 +3,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -118,13 +119,12 @@ test("repository CI runs the locked CPU-only suite", () => {
 test("test runner is platform-neutral and preserves the locked Python contract", () => {
 	const pkg = readJson(resolve(root, "package.json"));
 	assert.equal(pkg.scripts.test, "node scripts/run-tests.mjs");
-	assert.equal(
-		pkg.scripts["test:all"],
-		"node scripts/run-tests.mjs --include-deferred",
-	);
 	const runner = readText(resolve(root, "scripts/run-tests.mjs"));
-	assert.match(runner, /deferredPythonSuites/);
-	assert.match(runner, /--include-deferred/);
+	// Every skill with a tests folder runs in the default suite; none is deferred.
+	assert.doesNotMatch(runner, /deferred/i);
+	for (const skill of readdirSync(resolve(root, "source-skills")))
+		if (existsSync(resolve(root, "source-skills", skill, "tests")))
+			assert.match(runner, new RegExp(`'${skill}'`));
 	assert.match(runner, /--locked/);
 	assert.match(runner, /spawnSync/);
 	assert.doesNotMatch(runner, /bash -lc|PYTHONPYCACHEPREFIX=.*&&/);

@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-[![许可证：MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](LICENSE) [![上一版：v0.1.0](https://img.shields.io/badge/Last%20release-v0.1.0-2563EB.svg)](https://github.com/Frankkk1912/xorbit/releases/tag/v0.1.0)
+[![许可证：MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](LICENSE) [![上一版：v0.2.0](https://img.shields.io/badge/Last%20release-v0.2.0-2563EB.svg)](https://github.com/Frankkk1912/xorbit/releases/tag/v0.2.0)
 
 > **eXaminable Orchestration of Receptor Binding, Interactions & Trajectories。** 面向 Coding Agent 的可审计分子对接到分子动力学工作流。
 
@@ -21,7 +21,8 @@ XORBIT 是一套面向 Codex CLI 与 Claude Code 的插件和可复用 Agent Ski
 - 运行以 GNINA 为先、明确回退到 AutoDock Vina 的对接，保留规范化 pose、引擎特异评分、manifest 和报告。
 - 分析蛋白–配体或蛋白–蛋白接触，并生成 ChimeraX 优先、PyMOL 回退的可编辑场景。
 - 完成配体参数化，将受保护输入绑定到 `md_handoff.json`；拓扑、力场或哈希不匹配时立即 fail closed。
-- 分阶段运行 GROMACS 能量最小化、NVT、NPT 与 production，再分析 RMSD、RMSF、Rg、SASA、DSSP、PCA 或 DCCM，并生成可追溯图件。
+- 分阶段运行 GROMACS 能量最小化、NVT、NPT 与 production，再测量 RMSD、RMSF、Rg、SASA、DSSP、配体稳定性、PCA 或 DCCM；每次分析都会写出 analysis manifest，记录轨迹哈希、执行过的每条命令，以及每个输出文件的哈希。
+- 由该分析出图时，指纹写进图片文件本身，旁边再放一份 figure manifest，用 `md-plot verify` 即可确认图与数据是否仍然一致。
 
 <!-- Screenshot: 使用 ChimeraX 或 PyMOL 渲染对接复合物的 3D 图。 -->
 
@@ -159,7 +160,7 @@ xorbit/
 
 ## 开发（Development）
 
-不要让私有数据和本地 Agent 状态进入 Git；生成区域只能通过对应源码工作流更新。先编辑 `source-skills/`，再重新生成并验证：
+不要让私有数据和本地 Agent 状态进入 Git；生成区域只能通过对应源码工作流更新。先编辑 `source-skills/`，再重新生成并验证（`npm run sync` 同时刷新仓库根目录对外公开的 `skills/` 副本，`npm run check` 会报告那里的任何偏移）：
 
 ```bash
 cd plugins/xorbit

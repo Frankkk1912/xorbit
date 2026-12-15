@@ -44,8 +44,8 @@ Commands (each forwards its arguments to one packaged skill script):
   pose-align        place the parameterized ligand on the selected docking pose
   md-assemble       plan, assemble, verify (topology, box, solvent, ions, em.tpr)
   md-run            plan-duration, plan-stage, prepare, plan-grompp, grompp, run, ...
-  md-analyze        basic, advanced-fel, advanced-network, advanced-mmpbsa
-  md-plot           basic, advanced-fel, advanced-network, advanced-geometry, advanced-rdf
+  md-analyze        basic, advanced-fel, advanced-network, advanced-mmpbsa, verify
+  md-plot           basic, advanced-fel, advanced-network, advanced-geometry, advanced-rdf, verify
 
 Preparation tools (arguments are passed through unchanged):
   obabel            Open Babel: convert formats, add hydrogens, write PDBQT

@@ -1,41 +1,33 @@
+"""Radial distribution function g(r)."""
+
+from __future__ import annotations
+
 import matplotlib.pyplot as plt
 import numpy as np
+
 import md_style
 import parser_gmx
 
-def plot_tier5_rdf(sys1_rdf_xvg, sys2_rdf_xvg=None, output_name="tier5_rdf", 
-                   sys1_label="System 1", sys2_label="System 2", target_name="Target"):
-    """
-    Plot Radial Distribution Function g(r) for specific interactions.
-    Supports single-system mode.
-    """
-    is_single = (sys2_rdf_xvg is None)
+
+def plot_rdf(files, labels, target_name="Target"):
     md_style.set_style()
-    
-    r1, g1 = parser_gmx.read_xvg(sys1_rdf_xvg, [0, 1])
-    
-    fig, ax = plt.subplots(figsize=(4.0, 3.0))
-    
-    ax.plot(r1, g1, color=md_style.StyleConfig.SYS1_COLOR, lw=1.5, label=sys1_label)
-    
-    # Fill under the first peak
-    max_idx1 = np.argmax(g1[:len(g1)//3]) if len(g1) > 10 else 0
-    ax.axvline(r1[max_idx1], color=md_style.StyleConfig.SYS1_COLOR, ls=':', lw=1.0)
-    
-    max_r = r1.max()
-    
-    if not is_single:
-        r2, g2 = parser_gmx.read_xvg(sys2_rdf_xvg, [0, 1])
-        ax.plot(r2, g2, color=md_style.StyleConfig.SYS2_COLOR, lw=1.5, label=sys2_label)
-        max_idx2 = np.argmax(g2[:len(g2)//3]) if len(g2) > 10 else 0
-        ax.axvline(r2[max_idx2], color=md_style.StyleConfig.SYS2_COLOR, ls=':', lw=1.0)
-        max_r = max(max_r, r2.max())
-    
-    ax.set_xlim(0, max_r * 0.8)
-    ax.set_xlabel("Distance $r$ (nm)")
-    ax.set_ylabel("Radial Distribution $g(r)$")
-    ax.set_title(f"Targeted RDF: {target_name}", fontweight='bold', loc='left')
-    ax.legend(loc='upper right', frameon=False)
-    
-    md_style.save_pub_py(fig, output_name)
-    plt.close(fig)
+    colors = [md_style.StyleConfig.SYS1_COLOR, md_style.StyleConfig.SYS2_COLOR][: len(files)]
+    fig, ax = plt.subplots(figsize=(3.5, 2.6), layout="constrained")
+    peaks = []
+    reach = 0.0
+    for path, color in zip(files, colors):
+        r, g = parser_gmx.read_xvg(path, [0, 1])
+        ax.plot(r, g, color=color, lw=1.1)
+        first_third = g[: max(1, len(g) // 3)]
+        peak = float(r[int(np.argmax(first_third))])
+        peaks.append(peak)
+        ax.axvline(peak, color=color, ls=":", lw=0.7)
+        reach = max(reach, float(r.max()))
+    ax.axhline(1.0, color=md_style.StyleConfig.GRAY_LIGHT, lw=0.6, zorder=0)
+    ax.set_xlim(0, reach)
+    ax.set_ylim(bottom=0)
+    ax.set_xlabel("Distance r (nm)")
+    ax.set_ylabel("g(r)")
+    md_style.panel_label(ax, "", f"{target_name}; dotted: first peak")
+    md_style.system_legend(fig, labels[: len(files)], colors)
+    return fig, {"target": target_name, "first_peak_nm": peaks}

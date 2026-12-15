@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use XORBIT, please cite its release and the underlying scientific software."
 title: "XORBIT: eXaminable Orchestration of Receptor Binding, Interactions & Trajectories"
-version: "0.1.0"
-date-released: 2026-07-27
+version: "0.2.0"
+date-released: "2026-12-15"
 authors:
   - family-names: "Frankkk1912"
 repository-code: "https://github.com/Frankkk1912/xorbit"

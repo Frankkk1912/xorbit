@@ -1,12 +1,12 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-14T16:54:07.101Z",
+  "generated_at": "2026-12-15T03:09:13.409Z",
   "source_root": "source-skills",
   "bundles": [
     {
       "source": "molecular-modeling-environment",
       "destination": "skills/molecular-modeling-environment",
-      "sha256": "6b7ce60c4a84a5ff507ec088ea5fe8fd55f2c12fb21ab42727c5579fb061220a"
+      "sha256": "0a7502552b3b81ed3203a6254da5be75f1c13d7a2870a292550334d0fb817f9f"
     },
     {
       "source": "molecular-geometry-common",
@@ -21,7 +21,7 @@
     {
       "source": "docking-simulation-run",
       "destination": "skills/docking-simulation-run",
-      "sha256": "88666fab4ce9e5afdb5adb6547d5ecb9e09460ef8ce49ca7acb56731b6c5e55c"
+      "sha256": "8f354721033f9d90d8e6068a47a01ab35d48926c4b6771c9f6d3a560378ef30d"
     },
     {
       "source": "docking-complex-analysis",
@@ -31,17 +31,17 @@
     {
       "source": "docking-to-md-handoff",
       "destination": "skills/docking-to-md-handoff",
-      "sha256": "bd4a0cffb7385eb0f8488f308529de8ae881e05bf93af9677f909da25d4c7571"
+      "sha256": "fe27e0e61aab8beea0bd99aa108b3b22a14f0cdca8ba5c6d559fd2d297822674"
     },
     {
       "source": "docking-visualization",
       "destination": "skills/docking-visualization",
-      "sha256": "46f52bc21c4a4d010855d2522a2496f41513d00210d4f607661ea921b6bc8882"
+      "sha256": "5f6fb33f0e69cbccf103dcba0c09c3d621872c4a31abe27c5e407ec5b091bd50"
     },
     {
       "source": "ligand-parameterization",
       "destination": "skills/ligand-parameterization",
-      "sha256": "b8fbf0a1da8a74df2708b54f19424e5d25882cd45e535f1dde437ad427c38daf"
+      "sha256": "29553a007f815365664b753ca8d82019e082ef5405c2175d45d728f82858ed93"
     },
     {
       "source": "md-project-manager",
@@ -51,17 +51,17 @@
     {
       "source": "md-simulation-run",
       "destination": "skills/md-simulation-run",
-      "sha256": "a8a511abe85bd24c5cec465364218f79f72c28fdc0ebb9adbf8904772fa68bae"
+      "sha256": "09ac2bae34a57d9a5703515e89e64f3068a8c97bf27b537749f206a6ff2a14ba"
     },
     {
       "source": "md-trajectory-analysis",
       "destination": "skills/md-trajectory-analysis",
-      "sha256": "59e16e4086bb65201ec62c720688d5799abc12a16e8217b4356a944e672bfabd"
+      "sha256": "40bf1076583b93ddede11b355cfcb13db98c595a92380608498e0e0f8432ecf8"
     },
     {
       "source": "md-simulation-plotting",
       "destination": "skills/md-simulation-plotting",
-      "sha256": "366b9802f0f056d4dfbf0a68063a8caee7491d4aab7470ca3e7260395e2d8d5e"
+      "sha256": "3a182cb4e315b0fa72c175b268818b4ffa08d6c4d201322c7a3057cd9fedf012"
     }
   ]
 }

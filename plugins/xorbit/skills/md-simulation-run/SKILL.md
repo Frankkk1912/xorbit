@@ -279,6 +279,7 @@ ns_type     = grid
 coulombtype = PME
 rcoulomb    = 1.0   ; AMBER family; see section 0a for CHARMM36
 rvdw        = 1.0
+DispCorr    = EnerPres ; AMBER family: keep it the same in NVT, NPT and production
 pbc         = xyz
 tcoupl      = V-rescale
 tc-grps     = Protein_LIG Water_and_ions ; protein-only systems use Protein Non-Protein
@@ -310,6 +311,7 @@ ns_type     = grid
 coulombtype = PME
 rcoulomb    = 1.0   ; AMBER family; see section 0a for CHARMM36
 rvdw        = 1.0
+DispCorr    = EnerPres ; AMBER family: keep it the same in NVT, NPT and production
 pbc         = xyz
 tcoupl      = V-rescale
 tc-grps     = Protein_LIG Water_and_ions ; protein-only systems use Protein Non-Protein
@@ -401,7 +403,10 @@ gmx editconf -f complex.gro -o complex_box.gro -c -d 1.2 -bt dodecahedron
 gmx solvate -cp complex_box.gro -cs spc216.gro -o complex_solv.gro -p topol.top
 
 # Generate TPR for adding ions
-gmx grompp -f params/em.mdp -c complex_solv.gro -p topol.top -o ions.tpr -maxwarn 2
+gmx grompp -f params/em.mdp -c complex_solv.gro -p topol.top -o ions.tpr
+# A warning here is a finding, not a formality: read it. `assemble` allows at most
+# --preion-maxwarn 2 and only with a written rationale (section above); never -maxwarn
+# as a way to make grompp quiet.
 
 # Add ions (150 mM NaCl, neutralise system)
 echo "SOL" | gmx genion -s ions.tpr -o complex_ions.gro -p topol.top \
@@ -434,7 +439,10 @@ You must **NEVER** run manual `gmx rms` or `gmx trjconv` commands or attempt to 
 
 ### Pipeline Handoff
 1. **Pass the Baton**: Immediately invoke the **`md-trajectory-analysis`** skill.
-2. Provide it with the raw trajectory files:
+2. Provide it with the raw trajectory files, and with the run manifest, so the analysis is bound to this run:
    - `--tpr md_prod.tpr`
    - `--xtc md_prod.xtc`
-3. The `md-trajectory-analysis` skill will automatically execute PBC corrections and extract all standard QC metrics for plotting.
+   - `--md-manifest md_run_manifest.json`
+   - `--environment-receipt environment_receipt.json` (the analysis then uses the same GROMACS this run did)
+   - `--ligand-resname LIG` for a protein-ligand system, which adds ligand RMSD, protein-ligand distance, contacts and hydrogen bonds
+3. The `md-trajectory-analysis` skill corrects PBC, builds its own index file and writes `analysis_manifest.json`: the trajectory's hash, every command it ran, and the hash of every file it produced.
