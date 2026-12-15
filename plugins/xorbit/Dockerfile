@@ -61,6 +61,13 @@ ENV PATH=/opt/conda/bin:/opt/xorbit/bin:$PATH \
     XORBIT_VARIANT=${XORBIT_VARIANT} \
     XORBIT_IMAGE_METADATA=/opt/xorbit/image.json
 
+# Liberation Sans has Arial's metrics. Without it matplotlib falls back to
+# DejaVu Sans and a figure made in the image does not match one made outside.
+# conda-forge carries no Liberation font, so it comes from the Ubuntu base.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY pyproject.toml uv.lock /opt/xorbit/plugin/
 # The MCP server has its own lock and environment, so its dependencies never
 # touch the scientific Python runtime above.

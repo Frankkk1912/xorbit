@@ -13,5 +13,3 @@ dependencies:
   - vina=1.2.6
   - openbabel=3.1.1
   - acpype=2023.10.27
-  # Metric-compatible with Arial and Helvetica (see environment.yml).
-  - font-ttf-liberation=2.1.5

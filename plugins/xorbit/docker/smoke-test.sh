@@ -118,6 +118,8 @@ sys.exit(0 if grompp["status"] == stage["status"] == "completed" else 1)
 PY
 
 echo "== figure with provenance (matplotlib, SciPy and fonts in the image) =="
+# Arial metrics, so a figure from the image matches one made outside it.
+ls /usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf
 # Synthetic series: this step checks that the plotting stack renders and that a
 # figure carries a fingerprint, not that the numbers mean anything.
 cd "$OUT"
