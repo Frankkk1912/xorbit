@@ -1,116 +1,75 @@
+"""Free-energy landscape from the projection on two principal components."""
+
+from __future__ import annotations
+
 import matplotlib.pyplot as plt
-import md_style
 import numpy as np
+from scipy.ndimage import gaussian_filter
+
+import md_style
 import parser_gmx
 
-
-def calculate_fel(pc1, pc2, temp=300.0, grid_size=100):
-    """Calculate Free Energy Landscape (kcal/mol) from PCA 2D projections."""
-    k_B = 0.0019872041  # kcal / (mol K)
-
-    # Create 2D histogram
-    H, xedges, yedges = np.histogram2d(pc1, pc2, bins=grid_size)
-
-    # Calculate free energy
-    H = H.T  # Transpose to match x,y orientation
-    prob = H / np.sum(H)
-    prob[prob == 0] = np.nan  # avoid log(0)
-
-    F = -k_B * temp * np.log(prob)
-    F = F - np.nanmin(F)  # Shift minimum to 0
-
-    # Create grid centers
-    xc = (xedges[:-1] + xedges[1:]) / 2
-    yc = (yedges[:-1] + yedges[1:]) / 2
-    X, Y = np.meshgrid(xc, yc)
-
-    return X, Y, F
+K_B = 0.0019872041  # kcal / (mol K)
 
 
-def plot_tier2_fel(
-    sys1_pca,
-    sys2_pca=None,
-    output_name="tier2_fel",
-    sys1_label="System 1",
-    sys2_label="System 2",
-    temp=300.0,
-):
+def landscape(pc1, pc2, temperature, bins=None, extent=None):
+    """-kT ln P on a grid sized to the number of frames, lightly smoothed.
+
+    A histogram with more cells than the trajectory has frames is mostly
+    empty; here the grid follows the sample size (about sqrt(n)/1.5 bins per
+    axis, between 20 and 80) and counts are smoothed over one cell before the
+    logarithm. Cells that stay essentially unsampled are left blank.
     """
-    Generate Free Energy Landscape (FEL) plots from 2D PCA projections.
-    """
-    is_single = sys2_pca is None
+    points = len(pc1)
+    bins = bins or int(np.clip(np.sqrt(points) / 1.5, 20, 80))
+    histogram, x_edges, y_edges = np.histogram2d(pc1, pc2, bins=bins, range=extent)
+    density = gaussian_filter(histogram.T, sigma=1.0, mode="constant")
+    density[density < 0.05] = np.nan
+    energy = -K_B * temperature * np.log(density / np.nansum(density))
+    energy -= np.nanmin(energy)
+    x = (x_edges[:-1] + x_edges[1:]) / 2
+    y = (y_edges[:-1] + y_edges[1:]) / 2
+    return x, y, energy, bins
+
+
+def plot_fel(files, labels, temperature, variance=None, max_level=None):
+    """One panel per system on shared axes and one shared color scale."""
     md_style.set_style()
+    projections = [parser_gmx.read_xvg(path, [0, 1]) for path in files]
+    low = [min(p[axis].min() for p in projections) for axis in (0, 1)]
+    high = [max(p[axis].max() for p in projections) for axis in (0, 1)]
+    pad = [(high[axis] - low[axis]) * 0.08 for axis in (0, 1)]
+    extent = [[low[0] - pad[0], high[0] + pad[0]], [low[1] - pad[1], high[1] + pad[1]]]
+    surfaces = [landscape(p[0], p[1], temperature, extent=extent) for p in projections]
+    if max_level is None:
+        top = max(float(np.nanmax(surface[2])) for surface in surfaces)
+        max_level = float(np.clip(np.ceil(top), 2, 6))
+    fill_levels = np.linspace(0, max_level, 41)
+    line_levels = np.arange(1, max_level, 1.0)
 
-    # Read PCA projection (assumes format: PC1, PC2)
-    pc1_1, pc2_1 = parser_gmx.read_xvg(sys1_pca, [0, 1])
-    X1, Y1, F1 = calculate_fel(pc1_1, pc2_1, temp)
-
-    if not is_single:
-        pc1_2, pc2_2 = parser_gmx.read_xvg(sys2_pca, [0, 1])
-        X2, Y2, F2 = calculate_fel(pc1_2, pc2_2, temp)
-
-    n_cols = 1 if is_single else 2
-    fig, axes = plt.subplots(1, n_cols, figsize=(3.5 * n_cols, 3.5), squeeze=False)
-    plt.subplots_adjust(wspace=0.3)
-
-    # Fixed global scale for objective scientific comparison (prevents false illusion of high energy)
-    max_level = 5.0
-
-    fill_levels = np.linspace(0, max_level, 100)  # Smooth continuous gradient
-    line_levels = np.linspace(0, max_level, 6)  # Lines at 0, 1, 2, 3, 4, 5
-    # Sequential, colorblind-safe colormap: FEL is a single-ended quantity
-    # (0 = basin), so a diverging map like RdBu_r would imply a false midpoint.
-    cmap = "viridis"
-
-    # System 1 FEL
-    ax1 = axes[0, 0]
-    c1 = ax1.contourf(X1, Y1, F1, levels=fill_levels, cmap=cmap, extend="max")
-    ax1.contour(
-        X1, Y1, F1, levels=line_levels, colors="white", alpha=0.3, linewidths=0.5
+    fig, axes = plt.subplots(
+        1, len(files), figsize=(3.3 * len(files) + 0.6, 3.1), layout="constrained", squeeze=False,
+        sharex=True, sharey=True,
     )
-
-    # Mark global minimum
-    min_idx = np.unravel_index(np.nanargmin(F1), F1.shape)
-    ax1.plot(
-        X1[min_idx],
-        Y1[min_idx],
-        "*",
-        color="white",
-        markersize=8,
-        markeredgecolor="black",
-    )
-
-    ax1.set_xlabel("PC1")
-    ax1.set_ylabel("PC2")
-    title_a = "A." if not is_single else ""
-    ax1.set_title(f"{title_a} {sys1_label} FEL", fontweight="bold", loc="left")
-
-    # System 2 FEL
-    if not is_single:
-        ax2 = axes[0, 1]
-        ax2.contourf(X2, Y2, F2, levels=fill_levels, cmap=cmap, extend="max")
-        ax2.contour(
-            X2, Y2, F2, levels=line_levels, colors="white", alpha=0.3, linewidths=0.5
-        )
-
-        min_idx2 = np.unravel_index(np.nanargmin(F2), F2.shape)
-        ax2.plot(
-            X2[min_idx2],
-            Y2[min_idx2],
-            "*",
-            color="white",
-            markersize=8,
-            markeredgecolor="black",
-        )
-
-        ax2.set_xlabel("PC1")
-        ax2.set_ylabel("PC2")
-        ax2.set_title(f"B. {sys2_label} FEL", fontweight="bold", loc="left")
-
-    # Shared colorbar
-    cbar_ax = fig.add_axes([0.92, 0.15, 0.02, 0.7])
-    cbar = fig.colorbar(c1, cax=cbar_ax, ticks=[0, 1, 2, 3, 4, 5])
-    cbar.set_label("Free Energy (kcal/mol)")
-
-    md_style.save_pub_py(fig, output_name)
-    plt.close(fig)
+    filled = None
+    for index, (ax, (x, y, energy, _), label) in enumerate(zip(axes[0], surfaces, labels)):
+        shown = np.minimum(energy, max_level)
+        filled = ax.contourf(x, y, shown, levels=fill_levels, cmap="viridis")
+        ax.contour(x, y, shown, levels=line_levels, colors="white", alpha=0.55, linewidths=0.4)
+        minimum = np.unravel_index(np.nanargmin(energy), energy.shape)
+        ax.plot(x[minimum[1]], y[minimum[0]], marker="o", ms=3.5, mfc="white", mec="black", mew=0.6)
+        fraction = variance[index] if variance and index < len(variance) and variance[index] else None
+        ax.set_xlabel(f"PC1 (nm){f', {fraction[0]:.0%} of variance' if fraction else ''}")
+        if index == 0:
+            ax.set_ylabel(f"PC2 (nm){f', {fraction[1]:.0%}' if fraction and len(fraction) > 1 else ''}")
+        md_style.panel_label(ax, "ab"[index] if len(files) > 1 else "", label)
+    colorbar = fig.colorbar(filled, ax=axes[0].tolist(), shrink=0.85, pad=0.02, ticks=np.arange(0, max_level + 0.5, 1.0))
+    colorbar.set_label(f"Free energy (kcal/mol), T = {temperature:g} K")
+    colorbar.outline.set_linewidth(0.5)
+    return fig, {
+        "temperature_k": temperature,
+        "bins_per_axis": [surface[3] for surface in surfaces],
+        "smoothing": "Gaussian, sigma 1 cell, applied to counts",
+        "max_level_kcal_mol": max_level,
+        "frames": [len(p[0]) for p in projections],
+    }

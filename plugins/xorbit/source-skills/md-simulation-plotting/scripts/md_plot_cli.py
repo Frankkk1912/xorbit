@@ -1,154 +1,318 @@
 #!/usr/bin/env python3
+"""Draw the standard XORBIT MD figures, each with a record of where it came from.
+
+Every figure is saved with a fingerprint of its data inside the file and a
+``<prefix>_figure_manifest.json`` beside it. ``verify`` checks a figure
+against that manifest and the manifest against the data files.
+"""
+
+from __future__ import annotations
+
 import argparse
+import json
 import sys
-import os
 from pathlib import Path
 
-# Import our custom style and plotting modules
+import figure_provenance
 import md_style
-from plot_basic_qc import plot_tier1_qc as plot_basic_qc
-from plot_basic_dssp import plot_tier1_dssp as plot_basic_dssp
-from plot_basic_energy import plot_tier3_energy as plot_basic_energy
-from plot_advanced_fel import plot_tier2_fel as plot_advanced_fel
-from plot_advanced_network import plot_tier4_network as plot_advanced_network
-from plot_advanced_geometry import plot_tier5_geometry as plot_advanced_geometry
-from plot_advanced_rdf import plot_tier5_rdf as plot_advanced_rdf
 
-def resolve_file(dir_path, filename):
-    """Helper to safely resolve a file path from a directory."""
-    if not dir_path:
-        return None
-    p = os.path.join(dir_path, filename)
-    return p if os.path.exists(p) else None
+QC_FILES = {"rmsd": "rmsd.xvg", "rmsf": "rmsf.xvg", "rg": "rg.xvg", "sasa": "sasa.xvg"}
+LIGAND_FILES = {
+    "ligand_rmsd": "ligand_rmsd.xvg",
+    "ligand_mindist": "ligand_mindist.xvg",
+    "ligand_contacts": "ligand_contacts.xvg",
+    "hbonds_protein_ligand": "hbonds_protein_ligand.xvg",
+}
+# Older analysis folders hold `hbonds.xvg`, whose groups were never recorded.
+HBOND_FILES = [("hbonds_protein.xvg", "Protein-protein H-bonds"), ("hbonds.xvg", "Hydrogen bonds")]
+DSSP_FILES = ["dssp.dat", "dssp.xpm"]
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Publication-grade Molecular Dynamics Plotting (Basic vs Advanced Pipeline).",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter
-    )
-    
-    parser.add_argument("--style-config", type=str, help="Path to JSON configuration file to override default colors/fonts.")
-    
-    subparsers = parser.add_subparsers(dest="command", required=True)
-    
-    def add_common_args(p):
-        p.add_argument("--sys1-label", default="System 1", help="Label for System 1")
-        p.add_argument("--sys2-label", default="System 2", help="Label for System 2")
-        p.add_argument("--output", required=True, help="Output file prefix")
 
-    # --- Basic Pipeline (QC, Hbonds, DSSP) ---
-    p_basic = subparsers.add_parser("basic", help="Plot all standard reporting figures (QC, Hbonds, DSSP) automatically")
-    p_basic.add_argument("--sys1-dir", required=True, help="Directory containing basic analysis outputs for System 1")
-    p_basic.add_argument("--sys2-dir", default=None, help="Directory containing basic analysis outputs for System 2")
-    p_basic.add_argument("--eq-start-ns", type=float, default=20.0, help="Equilibration start time in ns")
-    p_basic.add_argument("--rmsd-ylabel", default="Backbone RMSD (nm)", help="Y-axis label for RMSD")
-    p_basic.add_argument("--rmsf-ylabel", default="Cα RMSF (nm)", help="Y-axis label for RMSF")
-    p_basic.add_argument("--rmsf-xlabel", default="Residue Number", help="X-axis label for RMSF")
-    add_common_args(p_basic)
+class PlotError(ValueError):
+    pass
 
-    # --- Advanced: FEL ---
-    p_fel = subparsers.add_parser("advanced-fel", help="Plot 2D Free Energy Landscape (PCA projections)")
-    p_fel.add_argument("--sys1-pca", required=True, help="System 1 pca_2dproj.xvg")
-    p_fel.add_argument("--sys2-pca", default=None, help="System 2 pca_2dproj.xvg")
-    p_fel.add_argument("--temp", type=float, default=300.0, help="Simulation temperature (K)")
-    add_common_args(p_fel)
-    
-    # --- Advanced: Network ---
-    p_net = subparsers.add_parser("advanced-network", help="Plot Contact Maps and DCCM matrices")
-    p_net.add_argument("--sys1-contact", required=True, help="System 1 contact.csv")
-    p_net.add_argument("--sys2-contact", default=None, help="System 2 contact.csv")
-    p_net.add_argument("--sys1-dccm", required=True, help="System 1 dccm.csv")
-    p_net.add_argument("--sys2-dccm", default=None, help="System 2 dccm.csv")
-    p_net.add_argument("--network-xlabel", default="Residue i", help="X-axis label")
-    p_net.add_argument("--network-ylabel", default="Residue j", help="Y-axis label")
-    add_common_args(p_net)
 
-    # --- Advanced: Geometry ---
-    p_geom = subparsers.add_parser("advanced-geometry", help="Plot targeted Distance/Angle density distributions")
-    p_geom.add_argument("--sys1-dist", required=True, help="System 1 distance/angle XVG")
-    p_geom.add_argument("--sys2-dist", default=None, help="System 2 distance/angle XVG")
-    p_geom.add_argument("--metric-name", default="Distance", help="Name of the metric")
-    p_geom.add_argument("--unit", default="nm", help="Unit of the metric")
-    add_common_args(p_geom)
-
-    # --- Advanced: RDF ---
-    p_rdf = subparsers.add_parser("advanced-rdf", help="Plot Radial Distribution Function g(r)")
-    p_rdf.add_argument("--sys1-rdf", required=True, help="System 1 RDF XVG")
-    p_rdf.add_argument("--sys2-rdf", default=None, help="System 2 RDF XVG")
-    p_rdf.add_argument("--target-name", default="Target", help="Name of target molecule")
-    add_common_args(p_rdf)
-
-    args = parser.parse_args()
-    output_parent = Path(args.output).expanduser().parent
-    if output_parent != Path("."):
-        output_parent.mkdir(parents=True, exist_ok=True)
-    
-    if args.style_config:
-        try:
-            md_style.load_style_config(args.style_config)
-            print(f"Loaded custom style config from {args.style_config}")
-        except Exception as e:
-            print(f"Warning: Failed to load style config. {e}", file=sys.stderr)
-
+def read_json(path: Path) -> dict:
     try:
-        if args.command == "basic":
-            print(f"--- Running Basic Plotting Pipeline ---")
-            
-            # Extract files from directories
-            s1_rmsd = resolve_file(args.sys1_dir, "rmsd.xvg")
-            s1_rmsf = resolve_file(args.sys1_dir, "rmsf.xvg")
-            s1_rg   = resolve_file(args.sys1_dir, "rg.xvg")
-            s1_sasa = resolve_file(args.sys1_dir, "sasa.xvg")
-            s1_hb   = resolve_file(args.sys1_dir, "hbonds.xvg")
-            s1_dssp = resolve_file(args.sys1_dir, "dssp.xpm") or resolve_file(args.sys1_dir, "dssp.dat")
-            
-            s2_rmsd = resolve_file(args.sys2_dir, "rmsd.xvg")
-            s2_rmsf = resolve_file(args.sys2_dir, "rmsf.xvg")
-            s2_rg   = resolve_file(args.sys2_dir, "rg.xvg")
-            s2_sasa = resolve_file(args.sys2_dir, "sasa.xvg")
-            s2_hb   = resolve_file(args.sys2_dir, "hbonds.xvg")
-            s2_dssp = resolve_file(args.sys2_dir, "dssp.xpm") or resolve_file(args.sys2_dir, "dssp.dat")
-            
-            # 1. 4-Panel QC
-            if all([s1_rmsd, s1_rmsf, s1_rg, s1_sasa]):
-                print(">> Plotting 4-Panel QC...")
-                plot_basic_qc(s1_rmsd, s2_rmsd, s1_rmsf, s2_rmsf, s1_rg, s2_rg, s1_sasa, s2_sasa,
-                              f"{args.output}_qc_4panel", args.sys1_label, args.sys2_label, 
-                              args.eq_start_ns, args.rmsd_ylabel, args.rmsf_ylabel, args.rmsf_xlabel)
-            else:
-                print(">> Missing some QC files (rmsd, rmsf, rg, sasa). Skipping 4-Panel QC.")
-            
-            # 2. Hydrogen Bonds
-            if s1_hb:
-                print(">> Plotting Hydrogen Bonds...")
-                # We skip energy CSV since it's now advanced mmpbsa, but plot_basic_energy needs tweaking.
-                # If we just pass None for energy, it falls back to 1x1 hbond plot.
-                plot_basic_energy(None, None, s1_hb, s2_hb, f"{args.output}_hbonds", args.sys1_label, args.sys2_label, args.eq_start_ns)
-            else:
-                print(">> Missing hbonds.xvg. Skipping.")
-                
-            # 3. DSSP
-            if s1_dssp:
-                print(">> Plotting DSSP Heatmap...")
-                plot_basic_dssp(s1_dssp, s2_dssp, f"{args.output}_dssp", args.sys1_label, args.sys2_label)
-            else:
-                print(">> Missing dssp.xpm. Skipping.")
-                
-            print("Basic Plotting Complete!")
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise PlotError(f"Cannot read {path}: {exc}") from exc
 
-        elif args.command == "advanced-fel":
-            plot_advanced_fel(args.sys1_pca, args.sys2_pca, args.output, args.sys1_label, args.sys2_label, args.temp)
-        elif args.command == "advanced-network":
-            plot_advanced_network(args.sys1_contact, args.sys2_contact, args.sys1_dccm, args.sys2_dccm,
-                                  args.output, args.sys1_label, args.sys2_label,
-                                  args.network_xlabel, args.network_ylabel)
-        elif args.command == "advanced-geometry":
-            plot_advanced_geometry(args.sys1_dist, args.sys2_dist, args.output, args.sys1_label, args.sys2_label, args.metric_name, args.unit)
-        elif args.command == "advanced-rdf":
-            plot_advanced_rdf(args.sys1_rdf, args.sys2_rdf, args.output, args.sys1_label, args.sys2_label, args.target_name)
-    except Exception as e:
-        print(f"Error executing {args.command}: {e}", file=sys.stderr)
-        sys.exit(1)
+
+def labels_for(args, count: int) -> list[str]:
+    return [args.sys1_label, args.sys2_label][:count]
+
+
+def finish(args, kind: str, suffix: str, fig, parameters: dict, inputs, labels: list[str]) -> dict:
+    """Save one figure in every format and write its manifest."""
+    prefix = f"{args.output}{suffix}"
+    Path(prefix).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+    record = figure_provenance.build_record(kind, inputs, parameters)
+    written = md_style.save_figure(fig, prefix, record, args.formats, args.stamp)
+    manifest = figure_provenance.write_figure_manifest(
+        prefix, record, inputs, written, {f"sys{index + 1}": label for index, label in enumerate(labels)}
+    )
+    return {
+        "figure": kind,
+        "files": [str(path) for path in written],
+        "figure_manifest": str(manifest),
+        "data_sha256": record["data_sha256"],
+        "warnings": inputs.warnings,
+    }
+
+
+def system_dirs(args) -> list[Path]:
+    directories = [Path(args.sys1_dir)] + ([Path(args.sys2_dir)] if args.sys2_dir else [])
+    resolved = [directory.expanduser().resolve() for directory in directories]
+    for directory in resolved:
+        if not directory.is_dir():
+            raise PlotError(f"Analysis folder does not exist: {directory}")
+    return resolved
+
+
+def first_existing(directory: Path, names) -> Path | None:
+    for name in names:
+        if (directory / name).is_file():
+            return directory / name
+    return None
+
+
+def run_basic(args) -> list[dict]:
+    from plot_basic_dssp import plot_dssp
+    from plot_basic_hbonds import plot_hbonds
+    from plot_basic_ligand import plot_ligand
+    from plot_basic_qc import plot_qc
+
+    directories = system_dirs(args)
+    labels = labels_for(args, len(directories))
+    results = []
+
+    inputs = figure_provenance.Inputs()
+    systems = []
+    for number, directory in enumerate(directories, start=1):
+        missing = [name for name in QC_FILES.values() if not (directory / name).is_file()]
+        if missing:
+            raise PlotError(f"{directory} is missing {', '.join(missing)}; run `md-analyze basic` first.")
+        systems.append({key: inputs.add(f"sys{number}.{key}", directory / name) for key, name in QC_FILES.items()})
+    fig, parameters = plot_qc(
+        systems, labels, args.eq_start_ns, args.smooth_frames, args.rmsd_ylabel, args.rmsf_ylabel, args.rmsf_xlabel
+    )
+    results.append(finish(args, "qc_4panel", "_qc_4panel", fig, parameters, inputs, labels))
+
+    hbond_names = [name for name, _ in HBOND_FILES]
+    found = [first_existing(directory, hbond_names) for directory in directories]
+    if all(found):
+        names = {path.name for path in found}
+        if len(names) > 1:
+            raise PlotError("The two systems hold different hydrogen-bond files; rerun `md-analyze basic` on both.")
+        ylabel = dict(HBOND_FILES)[names.pop()]
+        inputs = figure_provenance.Inputs()
+        files = [inputs.add(f"sys{number}.hbonds", path) for number, path in enumerate(found, start=1)]
+        fig, parameters = plot_hbonds([(ylabel, files)], labels, args.eq_start_ns, args.smooth_frames)
+        results.append(finish(args, "hbonds", "_hbonds", fig, parameters, inputs, labels))
+
+    found = [first_existing(directory, DSSP_FILES) for directory in directories]
+    if all(found):
+        inputs = figure_provenance.Inputs()
+        files = [inputs.add(f"sys{number}.dssp", path) for number, path in enumerate(found, start=1)]
+        axes = []
+        for directory in directories:
+            manifest = directory / "analysis_manifest.json"
+            axes.append(read_json(manifest).get("trajectory") if manifest.is_file() else None)
+        fig, parameters = plot_dssp(files, labels, axes)
+        results.append(finish(args, "dssp", "_dssp", fig, parameters, inputs, labels))
+
+    ligand_keys = [key for key, name in LIGAND_FILES.items() if all((d / name).is_file() for d in directories)]
+    if ligand_keys:
+        inputs = figure_provenance.Inputs()
+        systems = [
+            {key: inputs.add(f"sys{number}.{key}", directory / LIGAND_FILES[key]) for key in ligand_keys}
+            for number, directory in enumerate(directories, start=1)
+        ]
+        fig, parameters = plot_ligand(systems, labels, args.eq_start_ns, args.smooth_frames)
+        results.append(finish(args, "ligand", "_ligand", fig, parameters, inputs, labels))
+    return results
+
+
+def pair(first: str, second: str | None) -> list[str]:
+    return [first] + ([second] if second else [])
+
+
+def fel_facts(path: Path) -> dict:
+    manifest = path.parent / "analysis_fel_manifest.json"
+    return read_json(manifest) if manifest.is_file() else {}
+
+
+def run_fel(args) -> list[dict]:
+    from plot_advanced_fel import plot_fel
+
+    inputs = figure_provenance.Inputs()
+    files = [inputs.add(f"sys{number}.pca_projection", path) for number, path in enumerate(pair(args.sys1_pca, args.sys2_pca), 1)]
+    facts = [fel_facts(path) for path in files]
+    temperature = args.temp
+    if temperature is None:
+        recorded = {fact.get("temperature_k") for fact in facts}
+        if None in recorded or len(recorded) != 1:
+            raise PlotError(
+                "The simulation temperature is not recorded beside the projection (or differs between the "
+                "two systems). Pass --temp with the reference temperature of the production run in kelvin."
+            )
+        temperature = float(recorded.pop())
+    variance = [fact.get("variance_fractions") for fact in facts]
+    labels = labels_for(args, len(files))
+    fig, parameters = plot_fel(files, labels, temperature, variance, args.max_level)
+    parameters["temperature_source"] = "--temp" if args.temp is not None else "analysis_fel_manifest.json"
+    return [finish(args, "fel", "", fig, parameters, inputs, labels)]
+
+
+def run_network(args) -> list[dict]:
+    from plot_advanced_network import plot_network
+
+    contacts, dccms = pair(args.sys1_contact, args.sys2_contact), pair(args.sys1_dccm, args.sys2_dccm)
+    if len(contacts) != len(dccms):
+        raise PlotError("Give a contact matrix and a DCCM for each system.")
+    inputs = figure_provenance.Inputs()
+    contact_files = [inputs.add(f"sys{number}.contact", path) for number, path in enumerate(contacts, 1)]
+    dccm_files = [inputs.add(f"sys{number}.dccm", path) for number, path in enumerate(dccms, 1)]
+    labels = labels_for(args, len(contacts))
+    fig, parameters = plot_network(contact_files, dccm_files, labels, args.network_xlabel, args.network_ylabel)
+    return [finish(args, "network", "", fig, parameters, inputs, labels)]
+
+
+def run_geometry(args) -> list[dict]:
+    from plot_advanced_geometry import plot_geometry
+
+    inputs = figure_provenance.Inputs()
+    files = [inputs.add(f"sys{number}.series", path) for number, path in enumerate(pair(args.sys1_dist, args.sys2_dist), 1)]
+    labels = labels_for(args, len(files))
+    fig, parameters = plot_geometry(files, labels, args.metric_name, args.unit, args.smooth_frames)
+    return [finish(args, "geometry", "", fig, parameters, inputs, labels)]
+
+
+def run_rdf(args) -> list[dict]:
+    from plot_advanced_rdf import plot_rdf
+
+    inputs = figure_provenance.Inputs()
+    files = [inputs.add(f"sys{number}.rdf", path) for number, path in enumerate(pair(args.sys1_rdf, args.sys2_rdf), 1)]
+    labels = labels_for(args, len(files))
+    fig, parameters = plot_rdf(files, labels, args.target_name)
+    return [finish(args, "rdf", "", fig, parameters, inputs, labels)]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument(
+        "--style-config",
+        help='Flat JSON file that overrides colors or fonts, e.g. {"sys1_color": "#1F77B4"}.',
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def figure_command(name: str, help_text: str) -> argparse.ArgumentParser:
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("--sys1-label", default="System 1")
+        command.add_argument("--sys2-label", default="System 2")
+        command.add_argument("--output", required=True, help="Output path prefix, without an extension.")
+        command.add_argument(
+            "--formats",
+            type=md_style.parse_formats,
+            default=md_style.DEFAULT_FORMATS,
+            help="Comma-separated: pdf, svg, png, tiff. Default pdf,svg,png; a 600 dpi TIFF only when asked.",
+        )
+        command.add_argument(
+            "--stamp",
+            action="store_true",
+            help="Print the first 12 characters of the data fingerprint in the corner of the figure.",
+        )
+        return command
+
+    def smoothing(command: argparse.ArgumentParser) -> None:
+        command.add_argument(
+            "--smooth-frames",
+            type=int,
+            default=None,
+            help="Moving-average window in frames. Default: about 2%% of the series.",
+        )
+
+    basic = figure_command("basic", "QC panels, hydrogen bonds, secondary structure and ligand stability.")
+    basic.add_argument("--sys1-dir", required=True, help="Folder written by `md-analyze basic`.")
+    basic.add_argument("--sys2-dir", help="A second system to compare, same analysis.")
+    basic.add_argument(
+        "--eq-start-ns",
+        type=float,
+        default=None,
+        help="Leave the time before this out of the reported averages. Default: the whole run, and the "
+        "figure says so. A start beyond the end of the run is an error.",
+    )
+    basic.add_argument("--rmsd-ylabel", default="Backbone RMSD (nm)")
+    basic.add_argument("--rmsf-ylabel", default="Cα RMSF (nm)")
+    basic.add_argument("--rmsf-xlabel", default="Residue")
+    smoothing(basic)
+    basic.set_defaults(run=run_basic)
+
+    fel = figure_command("advanced-fel", "Free-energy landscape on the first two principal components.")
+    fel.add_argument("--sys1-pca", required=True, help="pca_2dproj.xvg of system 1.")
+    fel.add_argument("--sys2-pca", help="pca_2dproj.xvg of system 2.")
+    fel.add_argument(
+        "--temp",
+        type=float,
+        default=None,
+        help="Simulation temperature in kelvin. Default: the value `md-analyze advanced-fel` read from "
+        "the run input; there is no fallback number.",
+    )
+    fel.add_argument("--max-level", type=float, default=None, help="Top of the color scale in kcal/mol.")
+    fel.set_defaults(run=run_fel)
+
+    network = figure_command("advanced-network", "C-alpha contact frequency and cross-correlation maps.")
+    network.add_argument("--sys1-contact", required=True)
+    network.add_argument("--sys2-contact")
+    network.add_argument("--sys1-dccm", required=True)
+    network.add_argument("--sys2-dccm")
+    network.add_argument("--network-xlabel", default="Residue position")
+    network.add_argument("--network-ylabel", default="Residue position")
+    network.set_defaults(run=run_network)
+
+    geometry = figure_command("advanced-geometry", "One distance or angle over time and as a distribution.")
+    geometry.add_argument("--sys1-dist", required=True, help="XVG with the series of system 1.")
+    geometry.add_argument("--sys2-dist")
+    geometry.add_argument("--metric-name", default="Distance")
+    geometry.add_argument("--unit", default="nm")
+    smoothing(geometry)
+    geometry.set_defaults(run=run_geometry)
+
+    rdf = figure_command("advanced-rdf", "Radial distribution function.")
+    rdf.add_argument("--sys1-rdf", required=True)
+    rdf.add_argument("--sys2-rdf")
+    rdf.add_argument("--target-name", default="Target")
+    rdf.set_defaults(run=run_rdf)
+
+    verify = commands.add_parser("verify", help="Check a saved figure against its manifest and data files.")
+    verify.add_argument("--figure", help="A PNG, PDF, SVG or TIFF written by this tool.")
+    verify.add_argument("--figure-manifest", help="Its <prefix>_figure_manifest.json.")
+    return parser
+
+
+def main(argv=None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "verify":
+            if not args.figure and not args.figure_manifest:
+                parser.error("verify needs --figure, --figure-manifest or both.")
+            result = figure_provenance.verify_figure(
+                Path(args.figure) if args.figure else None,
+                Path(args.figure_manifest) if args.figure_manifest else None,
+            )
+            print(json.dumps(result, indent=2))
+            return 0 if result["valid"] else 1
+        if args.style_config:
+            md_style.load_style_config(args.style_config)
+        figures = args.run(args)
+    except (ValueError, OSError) as exc:
+        print(f"md-plot: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps({"figures": figures}, indent=2))
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -1,70 +1,48 @@
+"""One distance or angle over time and as a distribution."""
+
+from __future__ import annotations
+
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.stats import gaussian_kde
+
 import md_style
 import parser_gmx
+from plot_common import draw_trace, time_series
 
-def plot_tier5_geometry(sys1_dist_xvg, sys2_dist_xvg=None, output_name="tier5_geometry", 
-                        sys1_label="System 1", sys2_label="System 2", metric_name="Distance", unit="nm"):
-    """
-    Plot targeted density distributions for a specific structural parameter.
-    Supports single-system mode.
-    """
-    is_single = (sys2_dist_xvg is None)
+
+def plot_geometry(files, labels, metric_name="Distance", unit="nm", smooth_frames=None):
     md_style.set_style()
-    
-    t1, val1 = parser_gmx.read_xvg(sys1_dist_xvg, [0, 1])
-    kde1 = gaussian_kde(val1)
-    
-    if not is_single:
-        t2, val2 = parser_gmx.read_xvg(sys2_dist_xvg, [0, 1])
-        kde2 = gaussian_kde(val2)
-        x_min = min(val1.min(), val2.min())
-        x_max = max(val1.max(), val2.max())
-    else:
-        x_min = val1.min()
-        x_max = val1.max()
-        
-    x_range = np.linspace(x_min, x_max, 500)
-    y1 = kde1(x_range)
-    
-    fig, axes = plt.subplots(1, 2, figsize=(6.8, 2.5), gridspec_kw={'width_ratios': [2, 1]})
-    plt.subplots_adjust(wspace=0.3)
-    
-    # 1. Timeline scatter/line
-    ax1 = axes[0]
-    stride1 = max(1, len(t1) // 1000)
-    ax1.plot(t1[::stride1], val1[::stride1], color=md_style.StyleConfig.SYS1_COLOR, alpha=0.3, lw=0.5)
-    
-    sm1 = parser_gmx.convolve_smooth(val1, 50)
-    ax1.plot(t1[49:], sm1, color=md_style.StyleConfig.SYS1_COLOR, lw=1.2, label=sys1_label)
-    
-    if not is_single:
-        stride2 = max(1, len(t2) // 1000)
-        ax1.plot(t2[::stride2], val2[::stride2], color=md_style.StyleConfig.SYS2_COLOR, alpha=0.3, lw=0.5)
-        sm2 = parser_gmx.convolve_smooth(val2, 50)
-        ax1.plot(t2[49:], sm2, color=md_style.StyleConfig.SYS2_COLOR, lw=1.2, label=sys2_label)
-    
-    ax1.set_xlabel("Time (ns)")
-    ax1.set_ylabel(f"{metric_name} ({unit})")
-    ax1.set_title("A. Metric Timeline", fontweight='bold', loc='left')
-    ax1.legend(loc='best', frameon=False)
-    
-    # 2. KDE Density
-    ax2 = axes[1]
-    ax2.fill_between(x_range, y1, alpha=0.2, color=md_style.StyleConfig.SYS1_COLOR)
-    ax2.plot(x_range, y1, color=md_style.StyleConfig.SYS1_COLOR, lw=1.5, label=sys1_label)
-    ax2.axvline(val1.mean(), color=md_style.StyleConfig.SYS1_COLOR, ls='--', lw=1.0)
-    
-    if not is_single:
-        y2 = kde2(x_range)
-        ax2.fill_between(x_range, y2, alpha=0.2, color=md_style.StyleConfig.SYS2_COLOR)
-        ax2.plot(x_range, y2, color=md_style.StyleConfig.SYS2_COLOR, lw=1.5, label=sys2_label)
-        ax2.axvline(val2.mean(), color=md_style.StyleConfig.SYS2_COLOR, ls='--', lw=1.0)
-    
-    ax2.set_xlabel(f"{metric_name} ({unit})")
-    ax2.set_ylabel("Probability Density")
-    ax2.set_title("B. Population Shift", fontweight='bold', loc='left')
-    
-    md_style.save_pub_py(fig, output_name)
-    plt.close(fig)
+    colors = [md_style.StyleConfig.SYS1_COLOR, md_style.StyleConfig.SYS2_COLOR][: len(files)]
+    fig, axes = plt.subplots(
+        1, 2, figsize=(7.0, 2.5), layout="constrained", gridspec_kw={"width_ratios": [2, 1]}, sharey=True
+    )
+    series = [time_series(path)[:2] for path in files]
+    low = min(values.min() for _, values in series)
+    high = max(values.max() for _, values in series)
+    grid = np.linspace(low, high, 400)
+    windows = []
+    for (t, values), color in zip(series, colors):
+        window = parser_gmx.smoothing_window(len(values), smooth_frames)
+        windows.append(window)
+        draw_trace(axes[0], t, values, color, window)
+        if len(values) > 2 and np.ptp(values) > 0:
+            density = gaussian_kde(values)(grid)
+            axes[1].fill_betweenx(grid, density, color=color, alpha=0.18, lw=0)
+            axes[1].plot(density, grid, color=color, lw=1.1)
+        axes[1].axhline(values.mean(), color=color, ls="--", lw=0.7)
+    axes[0].set_xlim(left=0)
+    axes[0].set_xlabel("Time (ns)")
+    axes[0].set_ylabel(f"{metric_name} ({unit})")
+    axes[1].set_xlim(left=0)
+    axes[1].set_xlabel("Probability density")
+    md_style.panel_label(axes[0], "a")
+    md_style.panel_label(axes[1], "b", "dashed: mean")
+    md_style.system_legend(fig, labels[: len(files)], colors)
+    return fig, {
+        "metric": metric_name,
+        "unit": unit,
+        "smoothing": "centered moving average",
+        "smoothing_window_frames": sorted(set(windows)),
+        "density": "Gaussian kernel density estimate (Scott bandwidth)",
+    }

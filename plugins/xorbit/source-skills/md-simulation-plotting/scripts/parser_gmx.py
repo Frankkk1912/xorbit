@@ -1,164 +1,178 @@
-import numpy as np
-import scipy.stats as stats
+"""Readers for GROMACS output files, and the smoothing every time series uses."""
+
+from __future__ import annotations
+
 import re
+import sys
+from dataclasses import dataclass, field
+
+import numpy as np
+
+
+@dataclass
+class Series:
+    """One XVG file: the x column, the data columns and what the header says."""
+
+    x: np.ndarray
+    columns: list[np.ndarray]
+    x_label: str = ""
+    y_label: str = ""
+    legends: list[str] = field(default_factory=list)
+    path: str = ""
+
+    def time_ns(self) -> np.ndarray:
+        """The x column as nanoseconds, from the unit the header states."""
+        label = self.x_label.lower()
+        if "(ns)" in label:
+            return self.x
+        if "(ps)" in label:
+            return self.x / 1000.0
+        if "(fs)" in label:
+            return self.x / 1.0e6
+        if "(us)" in label or "(\\8m\\4s)" in label:
+            return self.x * 1000.0
+        print(
+            f"Warning: {self.path} states no time unit; assuming ps, the GROMACS default.",
+            file=sys.stderr,
+        )
+        return self.x / 1000.0
+
+
+def read_series(filepath, sort: bool = False) -> Series:
+    """Read an XVG file together with its axis labels and legends."""
+    rows = []
+    x_label = y_label = ""
+    legends: list[str] = []
+    with open(filepath, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if line.startswith("#"):
+                continue
+            if line.startswith("@"):
+                match = re.match(r'@\s*(xaxis|yaxis)\s+label\s+"(.*)"', line)
+                if match:
+                    if match.group(1) == "xaxis":
+                        x_label = match.group(2)
+                    else:
+                        y_label = match.group(2)
+                match = re.match(r'@\s*s\d+\s+legend\s+"(.*)"', line)
+                if match:
+                    legends.append(match.group(1))
+                continue
+            values = line.split()
+            if values:
+                rows.append([float(value) for value in values])
+    if not rows:
+        raise ValueError(f"No data rows in {filepath}")
+    width = min(len(row) for row in rows)
+    array = np.array([row[:width] for row in rows], dtype=float)
+    if sort:
+        array = array[array[:, 0].argsort(kind="stable")]
+    return Series(
+        x=array[:, 0],
+        columns=[array[:, index] for index in range(1, width)],
+        x_label=x_label,
+        y_label=y_label,
+        legends=legends,
+        path=str(filepath),
+    )
+
 
 def read_xvg(filepath, cols=None):
-    """
-    Read a GROMACS .xvg file, filtering out comment lines (#) and designator lines (@).
-    
-    Parameters:
-    filepath (str or Path): Path to the GROMACS xvg file.
-    cols (list of int, optional): Column indices to extract.
-    
-    Returns:
-    numpy.ndarray: Data matrix. If cols is specified, returns a list of column arrays.
-    """
-    data = []
-    with open(filepath, 'r') as f:
-        for line in f:
-            # Skip GROMACS comment and parameter lines
-            if line.startswith(('#', '@')):
-                continue
-            vals = line.split()
-            if vals:
-                data.append([float(v) for v in vals])
-    
-    arr = np.array(data)
-    if arr.ndim == 2 and arr.shape[0] > 0:
-        arr = arr[arr[:, 0].argsort()]
+    """Plain column access to an XVG file, in file order."""
+    series = read_series(filepath)
+    array = np.column_stack([series.x, *series.columns])
     if cols is not None:
-        return [arr[:, c] for c in cols]
-    return arr
+        return [array[:, column] for column in cols]
+    return array
+
+
+def smoothing_window(points: int, requested: int | None = None) -> int:
+    """An odd window of about 2% of the series, or the one that was asked for."""
+    window = requested if requested else max(1, points // 50)
+    window = max(1, min(int(window), points))
+    return window if window % 2 else max(1, window - 1)
+
+
+def rolling_mean(x, y, window: int):
+    """Centered moving average: each value sits at the middle of its window."""
+    window = smoothing_window(len(y), window)
+    if window <= 1:
+        return np.asarray(x), np.asarray(y)
+    smooth = np.convolve(y, np.ones(window) / window, mode="valid")
+    start = (window - 1) // 2
+    return np.asarray(x)[start : start + len(smooth)], smooth
+
+
+def window_stats(t, y, start_ns: float | None):
+    """Mean and standard deviation from ``start_ns`` to the end of the run."""
+    t = np.asarray(t)
+    y = np.asarray(y)
+    if start_ns is None:
+        return float(y.mean()), float(y.std()), "whole run"
+    mask = t >= start_ns
+    if not mask.any():
+        raise ValueError(
+            f"--eq-start-ns {start_ns:g} is at or beyond the end of the run ({t.max():g} ns); "
+            "there is nothing left to average."
+        )
+    return float(y[mask].mean()), float(y[mask].std()), f"{start_ns:g}-{t.max():g} ns"
+
 
 def read_xpm(filepath):
+    """Parse a GROMACS .xpm matrix (for example from the legacy do_dssp).
+
+    Returns the integer matrix, a mapping of integer to (color, label), and
+    the x and y axis values.
     """
-    Robustly parse a GROMACS .xpm file (e.g. from do_dssp).
-    
-    Returns:
-        matrix (np.ndarray): 2D array of integers representing the categories.
-        color_map (dict): Mapping of integer -> (color_hex, label).
-        x_axis (np.ndarray): Values for the X-axis (usually time).
-        y_axis (np.ndarray): Values for the Y-axis (usually residues).
-    """
-    with open(filepath, 'r', encoding='utf-8') as f:
-        lines = f.readlines()
-        
-    width, height, num_colors, chars_per_pixel = 0, 0, 0, 0
+    with open(filepath, encoding="utf-8") as handle:
+        lines = handle.readlines()
+
+    width = height = num_colors = chars_per_pixel = 0
     color_map = {}
     char_to_int = {}
     matrix_lines = []
-    
     in_data = False
-    
     x_axis = []
     y_axis = []
-    
+
     for line in lines:
-        if line.startswith('/* x-axis:'):
-            vals = line.split('/* x-axis:')[1].replace('*/', '').split()
-            x_axis.extend([float(v) for v in vals])
+        if line.startswith("/* x-axis:"):
+            x_axis.extend(float(value) for value in line.split("/* x-axis:")[1].replace("*/", "").split())
             continue
-        elif line.startswith('/* y-axis:'):
-            vals = line.split('/* y-axis:')[1].replace('*/', '').split()
-            y_axis.extend([float(v) for v in vals])
+        if line.startswith("/* y-axis:"):
+            y_axis.extend(float(value) for value in line.split("/* y-axis:")[1].replace("*/", "").split())
             continue
-            
-        if line.startswith('static char'):
+        if line.startswith("static char"):
             in_data = True
             continue
-            
         if in_data and line.startswith('"'):
-            # Strip outer quotes
-            content = line.strip().strip(',;')[1:-1]
+            content = line.strip().strip(",;")[1:-1]
             if width == 0:
-                # Parse header
                 parts = content.split()
                 if len(parts) >= 4:
-                    width = int(parts[0])
-                    height = int(parts[1])
-                    num_colors = int(parts[2])
-                    chars_per_pixel = int(parts[3])
+                    width, height, num_colors, chars_per_pixel = (int(part) for part in parts[:4])
                 continue
-                
             if len(color_map) < num_colors:
-                # Parse color map entry
                 char_key = content[:chars_per_pixel]
-                color_match = re.search(r'c\s+(#[0-9a-fA-F]+|\w+)', content)
-                color = color_match.group(1) if color_match else '#FFFFFF'
-                
+                color_match = re.search(r"c\s+(#[0-9a-fA-F]+|\w+)", content)
                 label_match = re.search(r'/\*\s*"(.+?)"\s*\*/', line)
-                label = label_match.group(1) if label_match else f"Category_{len(color_map)}"
-                
-                idx = len(color_map)
-                color_map[idx] = (color, label)
-                char_to_int[char_key] = idx
+                index = len(color_map)
+                color_map[index] = (
+                    color_match.group(1) if color_match else "#FFFFFF",
+                    label_match.group(1) if label_match else f"Category_{index}",
+                )
+                char_to_int[char_key] = index
                 continue
-                
-            # Parse matrix data
             matrix_lines.append(content)
-            
+
     matrix = np.zeros((height, width), dtype=int)
-    for i, row_str in enumerate(matrix_lines):
-        if i >= height:
-            break
-        # Chunk the string
-        chunks = [row_str[k:k+chars_per_pixel] for k in range(0, len(row_str), chars_per_pixel)]
-        for j, c in enumerate(chunks):
-            if j < width:
-                matrix[i, j] = char_to_int.get(c, 0)
-                
+    for row_index, row in enumerate(matrix_lines[:height]):
+        chunks = [row[k : k + chars_per_pixel] for k in range(0, len(row), chars_per_pixel)]
+        for column_index, chunk in enumerate(chunks[:width]):
+            matrix[row_index, column_index] = char_to_int.get(chunk, 0)
+
     if not x_axis:
         x_axis = np.arange(width)
     if not y_axis:
         y_axis = np.arange(height)
-        
     return matrix, color_map, np.array(x_axis), np.array(y_axis)
-
-def convolve_smooth(data, window_size=50):
-    """
-    Smooth a 1D trace using a rolling average convolution.
-    
-    Parameters:
-    data (numpy.ndarray): 1D array of noisy data.
-    window_size (int): Convolution window size.
-    
-    Returns:
-    numpy.ndarray: Smoothed 1D trace.
-    """
-    if len(data) < window_size:
-        return data
-    window = np.ones(window_size) / window_size
-    return np.convolve(data, window, mode='valid')
-
-def block_average_welch(wt_data, ox_data, n_blocks=10):
-    """
-    Perform statistical significance testing between WT and OX systems.
-    To avoid false-positive inflation due to high temporal autocorrelation in MD,
-    the data is split into contiguous blocks, block-averaged, and then
-    subjected to Welch's t-test (two-sample unpaired t-test with unequal variance).
-    """
-    def get_block_means(x):
-        x = np.asarray(x)
-        x = x[~np.isnan(x)] # strip NaNs
-        n = len(x) // n_blocks * n_blocks
-        if n == 0:
-            return np.array([x.mean()])
-        return x[:n].reshape(n_blocks, -1).mean(axis=1)
-
-    wt_blocks = get_block_means(wt_data)
-    ox_blocks = get_block_means(ox_data)
-    
-    t_stat, p_val = stats.ttest_ind(wt_blocks, ox_blocks, equal_var=False)
-    return p_val
-
-def get_p_value_stars(p):
-    """
-    Convert a p-value into publication-standard significance stars.
-    """
-    if p < 0.001:
-        return "***"
-    elif p < 0.01:
-        return "**"
-    elif p < 0.05:
-        return "*"
-    return ""

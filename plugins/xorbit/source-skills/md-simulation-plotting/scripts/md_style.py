@@ -1,99 +1,156 @@
-import matplotlib.pyplot as plt
-import matplotlib as mpl
+"""One look for every XORBIT figure, and one way to save them."""
+
+from __future__ import annotations
+
 import json
 import os
+from pathlib import Path
 
-# Define softer, publication-friendly colors (Defaults)
+import matplotlib as mpl
+import matplotlib.pyplot as plt
+
+import figure_provenance
+
+DEFAULT_FORMATS = ("pdf", "svg", "png")
+KNOWN_FORMATS = ("pdf", "svg", "png", "tiff")
+
+
 class StyleConfig:
-    SYS1_COLOR = '#4a90e2'     # Soft elegant blue for System 1 (e.g. WT / Apo)
-    SYS2_COLOR = '#e95c4b'     # Soft coral / muted red for System 2 (e.g. Mutant / Holo)
-    GRAY_LIGHT = '#cccccc'     # Auxiliary light gray for grids and borders
-    GRAY_DARK = '#666666'      # Auxiliary dark gray for text and secondary labels
-    GREEN_SAFE = '#50b168'     # Soft green for ordered secondary structure / stable regions
-    ORANGE_WARN = '#f5a623'    # Soft orange for transitional structures / intermediate regions
-    PURPLE_ACCENT = '#9b7bc7'  # Soft purple for structural loops / special bands
-    TEAL_ACCENT = '#4a9b9e'    # Soft teal for secondary interfaces
-    FONT_FAMILY = 'sans-serif'
-    FONT_SANS_SERIF = ['Arial', 'Helvetica', 'DejaVu Sans', 'Liberation Sans']
+    SYS1_COLOR = "#3B7DD8"  # system 1 (for example wild type or apo)
+    SYS2_COLOR = "#E0563F"  # system 2 (for example mutant or holo)
+    GRAY_LIGHT = "#CFCFCF"  # grids, excluded time windows
+    GRAY_DARK = "#5A5A5A"  # annotations and secondary labels
+    FONT_FAMILY = "sans-serif"
+    FONT_SANS_SERIF = ["Arial", "Helvetica", "Liberation Sans", "Arimo", "DejaVu Sans"]
+
 
 def load_style_config(config_path):
-    """Load a custom style configuration from a JSON file."""
+    """Override colors or fonts from a flat JSON file, for example
+    ``{"sys1_color": "#1F77B4", "font_sans_serif": ["Inter"]}``."""
     if not config_path or not os.path.exists(config_path):
-        return
-    with open(config_path, 'r', encoding='utf-8') as f:
-        custom_styles = json.load(f)
-        
-    for key, value in custom_styles.items():
-        if hasattr(StyleConfig, key.upper()):
-            setattr(StyleConfig, key.upper(), value)
+        raise FileNotFoundError(f"Style config does not exist: {config_path}")
+    with open(config_path, encoding="utf-8") as handle:
+        custom = json.load(handle)
+    unknown = [key for key in custom if not hasattr(StyleConfig, key.upper())]
+    if unknown:
+        raise ValueError(f"Unknown style keys: {', '.join(sorted(unknown))}")
+    for key, value in custom.items():
+        setattr(StyleConfig, key.upper(), value)
+
+
+# Conda-installed fonts (for example in the XORBIT image) do not always reach
+# matplotlib's own list; these are the folders worth looking in before giving up
+# and falling back to DejaVu Sans, which has different metrics from Arial.
+FONT_DIRECTORIES = ("$CONDA_PREFIX/fonts", "/opt/conda/fonts", "/usr/share/fonts")
+
+
+def register_fonts(directories=FONT_DIRECTORIES) -> list[str]:
+    """Add the fonts in those folders to matplotlib; return the names it gained."""
+    from matplotlib import font_manager
+
+    known = {font.name for font in font_manager.fontManager.ttflist}
+    added: list[str] = []
+    for directory in directories:
+        folder = Path(os.path.expandvars(directory)).expanduser()
+        if "$" in str(folder) or not folder.is_dir():
+            continue
+        for path in sorted(folder.rglob("*.tt[fc]")):
+            try:
+                name = font_manager.FontProperties(fname=str(path)).get_name()
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if name in known:
+                continue
+            try:
+                font_manager.fontManager.addfont(str(path))
+            except (OSError, RuntimeError, ValueError):
+                continue
+            known.add(name)
+            added.append(name)
+    return added
+
 
 def set_style():
-    """Apply global matplotlib settings for publication-quality panels (Nature/Science tier)."""
-    mpl.rcParams.update({
-        # Font settings
-        'font.family': StyleConfig.FONT_FAMILY,
-        'font.sans-serif': StyleConfig.FONT_SANS_SERIF,
-        'font.size': 8,            # 8pt is typical Nature standard
-        'axes.titlesize': 9,       # Panel title (bold)
-        'axes.labelsize': 8,       # Axis labels (X/Y)
-        'xtick.labelsize': 7.5,    # Tick values
-        'ytick.labelsize': 7.5,
-        'legend.fontsize': 7.5,
-        'legend.title_fontsize': 8,
-        
-        # Line widths and markers
-        'lines.linewidth': 1.2,
-        'lines.markersize': 4,
-        'axes.linewidth': 0.8,     # Axis spine thickness
-        
-        # Grid settings
-        'axes.grid': False,
-        'grid.color': StyleConfig.GRAY_LIGHT,
-        'grid.linestyle': '--',
-        'grid.linewidth': 0.5,
-        'grid.alpha': 0.5,
-        
-        # Minimalist axis spines (remove top and right)
-        'axes.spines.top': False,
-        'axes.spines.right': False,
-        'axes.spines.left': True,
-        'axes.spines.bottom': True,
-        
-        # Tick settings pointing outwards
-        'xtick.direction': 'out',
-        'ytick.direction': 'out',
-        'xtick.major.width': 0.8,
-        'ytick.major.width': 0.8,
-        'xtick.major.size': 3.5,
-        'ytick.major.size': 3.5,
-        
-        # Vector and rendering settings
-        'svg.fonttype': 'none',     # Editable text in SVG
-        'pdf.fonttype': 42,         # Editable TrueType text in PDF
-        'savefig.dpi': 300,         # High resolution standard
-        'savefig.bbox': 'tight',   # Prevent clipping of labels
-        'savefig.transparent': False,
-        'figure.facecolor': 'white',
-        'axes.facecolor': 'white',
-    })
+    """Journal-sized type (7-8 pt), thin open axes, editable vector text."""
+    register_fonts()
+    mpl.rcParams.update(
+        {
+            "font.family": StyleConfig.FONT_FAMILY,
+            "font.sans-serif": StyleConfig.FONT_SANS_SERIF,
+            "font.size": 8,
+            "axes.titlesize": 8,
+            "axes.labelsize": 8,
+            "xtick.labelsize": 7,
+            "ytick.labelsize": 7,
+            "legend.fontsize": 7,
+            "legend.title_fontsize": 7,
+            "lines.linewidth": 1.1,
+            "lines.markersize": 4,
+            "axes.linewidth": 0.6,
+            "axes.grid": False,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "axes.titlepad": 4,
+            "xtick.direction": "out",
+            "ytick.direction": "out",
+            "xtick.major.width": 0.6,
+            "ytick.major.width": 0.6,
+            "xtick.major.size": 3,
+            "ytick.major.size": 3,
+            "legend.frameon": False,
+            "svg.fonttype": "none",  # text stays text in SVG
+            "pdf.fonttype": 42,  # text stays text in PDF
+            "savefig.dpi": 300,
+            "figure.facecolor": "white",
+            "axes.facecolor": "white",
+            "mathtext.default": "regular",
+        }
+    )
 
-def save_pub_py(fig, filename, dpi=600):
-    """
-    Save the figure in vector (PDF, SVG) and submission-ready raster (TIFF) formats.
-    """
-    # Save editable vector formats
-    fig.savefig(f"{filename}.pdf", bbox_inches='tight', transparent=True)
-    fig.savefig(f"{filename}.svg", bbox_inches='tight', transparent=True)
-    # Save high-resolution publication raster format
-    fig.savefig(f"{filename}.tiff", dpi=dpi, bbox_inches='tight', transparent=False)
-    # Save quick-preview PNG format
-    fig.savefig(f"{filename}.png", dpi=300, bbox_inches='tight', transparent=False)
-    print(f"Success! Data written to: {filename}.{{pdf,svg,tiff,png}}")
 
-def apply_significance(ax, x1, x2, y, h, text, color=None):
-    """Helper to draw beautiful statistical significance bracket bars."""
-    if color is None:
-        color = StyleConfig.GRAY_DARK
-    ax.plot([x1, x1, x2, x2], [y, y+h, y+h, y], lw=0.8, c=color)
-    ax.text((x1+x2)*0.5, y+h, text, ha='center', va='bottom', color=color, fontsize=8, fontweight='bold')
+def panel_label(ax, letter: str, note: str = "") -> None:
+    """A bold panel letter on the left and, if given, a quiet note on the right."""
+    ax.set_title(letter, loc="left", fontweight="bold", fontsize=9)
+    if note:
+        ax.set_title(note, loc="right", fontsize=6.5, color=StyleConfig.GRAY_DARK)
 
+
+def system_legend(fig, labels: list[str], colors: list[str]) -> None:
+    """One legend for the whole figure, above the panels, so it never covers data."""
+    from matplotlib.lines import Line2D
+
+    handles = [Line2D([0], [0], color=color, lw=1.4, label=label) for label, color in zip(labels, colors)]
+    fig.legend(handles=handles, loc="outside upper center", ncols=len(handles), handlelength=1.6)
+
+
+def parse_formats(text: str | None) -> tuple[str, ...]:
+    if not text:
+        return DEFAULT_FORMATS
+    names = [part.strip().lower() for part in text.split(",") if part.strip()]
+    formats = tuple(dict.fromkeys("tiff" if name == "tif" else name for name in names))
+    unknown = [item for item in formats if item not in KNOWN_FORMATS]
+    if unknown or not formats:
+        raise ValueError(f"--formats accepts {', '.join(KNOWN_FORMATS)} (got {text!r}).")
+    return formats
+
+
+def save_figure(fig, prefix: str, record: dict, formats=DEFAULT_FORMATS, stamp: bool = False) -> list[Path]:
+    """Save one figure in every requested format with its provenance inside."""
+    if stamp:
+        fig.text(
+            0.995,
+            0.004,
+            f"{figure_provenance.RULE}:{record['data_sha256'][:12]}",
+            ha="right",
+            va="bottom",
+            fontsize=4.5,
+            color=StyleConfig.GRAY_DARK,
+        )
+    written = []
+    for suffix in formats:
+        path = Path(f"{prefix}.{suffix}").expanduser()
+        options = figure_provenance.savefig_options(record, suffix)
+        fig.savefig(path, dpi=600 if suffix == "tiff" else 300, **options)
+        written.append(path.resolve())
+    plt.close(fig)
+    return written

@@ -1,24 +1,45 @@
+"""Secondary structure per residue over time."""
+
+from __future__ import annotations
+
 import matplotlib.pyplot as plt
-from matplotlib.colors import ListedColormap, BoundaryNorm
 import numpy as np
+from matplotlib.colors import BoundaryNorm, ListedColormap
+from matplotlib.patches import Patch
+
 import md_style
 import parser_gmx
 
 _DSSP_STATES = {
-    "~": ("#F0F0F0", "Coil"), "H": ("#D73027", "Alpha helix"),
-    "B": ("#4575B4", "Beta bridge"), "E": ("#74ADD1", "Beta strand"),
-    "G": ("#F46D43", "3-10 helix"), "I": ("#A50026", "Pi helix"),
-    "T": ("#FDAE61", "Turn"), "S": ("#ABDDA4", "Bend"),
+    "~": ("#F2F2F2", "Coil"),
+    "H": ("#D73027", "Alpha helix"),
+    "B": ("#4575B4", "Beta bridge"),
+    "E": ("#74ADD1", "Beta strand"),
+    "G": ("#F46D43", "3-10 helix"),
+    "I": ("#A50026", "Pi helix"),
+    "T": ("#FDAE61", "Turn"),
+    "S": ("#ABDDA4", "Bend"),
     # DSSP 4 / `gmx dssp` additions: polyproline II and chain breaks.
-    "P": ("#8073AC", "PPII helix"), "=": ("#FFFFFF", "Chain break"),
+    "P": ("#8073AC", "PPII helix"),
+    "=": ("#FFFFFF", "Chain break"),
 }
 
-def read_dssp(path):
-    """Read legacy XPM or the GROMACS 2023+ one-character-per-residue DAT."""
+
+def read_dssp(path, time_axis=None):
+    """Read legacy XPM or the GROMACS 2023+ one-character-per-residue DAT.
+
+    Returns the state matrix with one row per residue (row 0 is the first
+    residue) and one column per frame, the state colors and names, the frame
+    times, the residue numbers and the x-axis label. A DAT file holds no
+    times; pass the analysis manifest's `trajectory` record as `time_axis` to
+    get nanoseconds instead of frame numbers.
+    """
     if str(path).endswith(".xpm"):
-        mat, cmap, time, residues = parser_gmx.read_xpm(path)
-        return mat, cmap, time, residues, "Time (ns)"
-    rows = [line.strip() for line in open(path, encoding="utf-8") if line.strip()]
+        matrix, cmap, time, residues = parser_gmx.read_xpm(path)
+        # XPM rows run from the highest y value down; put the first residue in row 0.
+        return np.flipud(matrix), cmap, time, residues, "Time (ps)"
+    with open(path, encoding="utf-8") as handle:
+        rows = [line.strip() for line in handle if line.strip()]
     if not rows or len({len(row) for row in rows}) != 1:
         raise ValueError("DSSP DAT must contain equal-length nonempty state rows.")
     unknown = sorted(set("".join(rows)) - set(_DSSP_STATES))
@@ -27,67 +48,48 @@ def read_dssp(path):
     codes = {state: index for index, state in enumerate(_DSSP_STATES)}
     matrix = np.array([[codes[state] for state in row] for row in rows], dtype=int).T
     cmap = {index: _DSSP_STATES[state] for index, state in enumerate(_DSSP_STATES)}
-    return matrix, cmap, np.arange(len(rows)), np.arange(1, len(rows[0]) + 1), "Frame"
+    residues = np.arange(1, len(rows[0]) + 1)
+    if time_axis and time_axis.get("frames") == len(rows):
+        time = time_axis["start_ns"] + np.arange(len(rows)) * time_axis["step_ns"]
+        return matrix, cmap, time, residues, "Time (ns)"
+    return matrix, cmap, np.arange(len(rows)), residues, "Frame"
 
-def plot_tier1_dssp(sys1_xpm, sys2_xpm=None, output_name="tier1_dssp", sys1_label="System 1", sys2_label="System 2"):
-    """
-    Generate Secondary Structure Heatmaps (DSSP).
-    Plots 1 panel if single system, 2 stacked panels if sys2 provided.
-    """
-    is_single = (sys2_xpm is None)
+
+def plot_dssp(files, labels, time_axes=None):
+    """One stacked panel per system; `files` holds one or two DSSP files."""
     md_style.set_style()
-    
-    # Parse legacy XPM or current GROMACS DSSP DAT files.
-    mat1, cmap_dict1, t1, res1, x_label = read_dssp(sys1_xpm)
-    
-    if not is_single:
-        mat2, cmap_dict2, t2, res2, _ = read_dssp(sys2_xpm)
-        num_colors = max(len(cmap_dict1), len(cmap_dict2))
-    else:
-        num_colors = len(cmap_dict1)
-    
-    # Build matplotlib colormap
-    colors = []
-    labels = []
-    for i in range(num_colors):
-        color, label = cmap_dict1.get(i, ("#FFFFFF", "Unknown"))
-        colors.append(color)
-        labels.append(label)
-        
+    time_axes = time_axes or [None] * len(files)
+    data = [read_dssp(path, axis) for path, axis in zip(files, time_axes)]
+    states = data[0][1]
+    for _, cmap, *_ in data[1:]:
+        if cmap != states:
+            raise ValueError("The two DSSP files use different state tables; plot them separately.")
+    colors = [states[index][0] for index in range(len(states))]
     cmap = ListedColormap(colors)
-    bounds = np.arange(-0.5, num_colors + 0.5, 1)
-    norm = BoundaryNorm(bounds, cmap.N)
-    
-    n_rows = 1 if is_single else 2
-    fig, axes = plt.subplots(n_rows, 1, figsize=(6.8, 2.0 * n_rows), sharex=True)
-    if not is_single:
-        plt.subplots_adjust(hspace=0.3)
-        ax1 = axes[0]
-        ax2 = axes[1]
-    else:
-        ax1 = axes
-        
-    extent1 = [t1.min(), t1.max(), res1.min(), res1.max()]
-    
-    # System 1
-    im1 = ax1.imshow(mat1, aspect='auto', cmap=cmap, norm=norm, origin='upper', extent=extent1, interpolation='none')
-    ax1.set_ylabel("Residue Index")
-    ax1.set_title(f"A. {sys1_label} Secondary Structure", fontweight='bold', loc='left')
-    
-    if is_single:
-        ax1.set_xlabel(x_label)
-    else:
-        extent2 = [t2.min(), t2.max(), res2.min(), res2.max()]
-        im2 = ax2.imshow(mat2, aspect='auto', cmap=cmap, norm=norm, origin='upper', extent=extent2, interpolation='none')
-        ax2.set_ylabel("Residue Index")
-        ax2.set_xlabel(x_label)
-        ax2.set_title(f"B. {sys2_label} Secondary Structure", fontweight='bold', loc='left')
-    
-    from matplotlib.patches import Patch
-    legend_elements = [Patch(facecolor=colors[i], label=labels[i]) for i in range(len(colors)) if labels[i] != "Coil"]
-    
-    fig.legend(handles=legend_elements, loc='center left', bbox_to_anchor=(0.92, 0.5), 
-               frameon=False, title="Structure")
-               
-    md_style.save_pub_py(fig, output_name)
-    plt.close(fig)
+    norm = BoundaryNorm(np.arange(-0.5, len(states) + 0.5, 1), cmap.N)
+
+    fig, axes = plt.subplots(
+        len(data), 1, figsize=(7.0, 1.9 * len(data) + 0.3), layout="constrained", squeeze=False
+    )
+    present = set()
+    for index, (ax, (matrix, _, time, residues, x_label), label) in enumerate(zip(axes[:, 0], data, labels)):
+        present |= set(np.unique(matrix).tolist())
+        ax.imshow(
+            matrix,
+            aspect="auto",
+            cmap=cmap,
+            norm=norm,
+            origin="lower",
+            extent=[time.min(), time.max(), residues.min() - 0.5, residues.max() + 0.5],
+            interpolation="none",
+        )
+        ax.set_ylabel("Residue position")
+        ax.set_xlabel(x_label)
+        md_style.panel_label(ax, "ab"[index] if len(data) > 1 else "", label)
+    handles = [
+        Patch(facecolor=states[index][0], edgecolor=md_style.StyleConfig.GRAY_LIGHT, lw=0.4, label=states[index][1])
+        for index in sorted(present)
+    ]
+    fig.legend(handles=handles, loc="outside right center", handlelength=1.0, handleheight=1.0)
+    x_labels = sorted({item[4] for item in data})
+    return fig, {"states_shown": [states[index][1] for index in sorted(present)], "x_axis": x_labels}
