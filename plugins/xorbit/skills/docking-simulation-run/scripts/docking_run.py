@@ -136,7 +136,9 @@ def reference_ligand_atoms(path: Path) -> list[tuple[float, float, float]]:
         try:
             count = int(lines[3][:3])
         except ValueError as error:
-            raise DockingError("Reference ligand SDF has no readable counts line.") from error
+            raise DockingError(
+                "Reference ligand SDF has no readable counts line."
+            ) from error
         for line in lines[4 : 4 + count]:
             fields = line.split()
             if len(fields) < 4:
@@ -145,9 +147,7 @@ def reference_ligand_atoms(path: Path) -> list[tuple[float, float, float]]:
                 continue
             atoms.append((float(fields[0]), float(fields[1]), float(fields[2])))
     else:
-        raise DockingError(
-            "Reference ligand must be a PDB, PDBQT, SDF, or MOL file."
-        )
+        raise DockingError("Reference ligand must be a PDB, PDBQT, SDF, or MOL file.")
     if not atoms:
         raise DockingError("Reference ligand contains no heavy atoms.")
     return atoms
@@ -181,7 +181,14 @@ def engine_command(
     size: list[float],
     seed: int,
     out: Path,
+    search: dict[str, Any],
 ) -> list[str]:
+    """The full command line, with every search setting written out.
+
+    Nothing is left to the engine's default, so the manifest and the command
+    agree on how much searching was done; a rerun with the same manifest is
+    the same run.
+    """
     if engine == "gnina":
         return [
             "gnina",
@@ -203,6 +210,14 @@ def engine_command(
             str(size[2]),
             "--seed",
             str(seed),
+            "--exhaustiveness",
+            str(search["exhaustiveness"]),
+            "--num_modes",
+            str(search["num_modes"]),
+            "--cpu",
+            str(search["cpu"]),
+            "--cnn_scoring",
+            str(search["cnn_scoring"]),
             "-o",
             str(out),
         ]
@@ -226,6 +241,12 @@ def engine_command(
         str(size[2]),
         "--seed",
         str(seed),
+        "--exhaustiveness",
+        str(search["exhaustiveness"]),
+        "--num_modes",
+        str(search["num_modes"]),
+        "--cpu",
+        str(search["cpu"]),
         "--out",
         str(out),
     ]
@@ -396,6 +417,30 @@ def export_pose_coordinates(
         }
 
 
+def engine_version(executable: str) -> str | None:
+    """The engine's own version string, so a rerun can be compared to this one."""
+    try:
+        result = subprocess.run(
+            [executable, "--version"],
+            stdin=subprocess.DEVNULL,
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = (result.stdout or result.stderr).strip().splitlines()
+    return text[0].strip() if text else None
+
+
+def file_reference(path: Path) -> dict[str, Any] | None:
+    path = Path(path)
+    if not path.is_file():
+        return None
+    return {"path": str(path.resolve()), "sha256": digest(path)}
+
+
 def run_engine(
     engine: str,
     executable: str,
@@ -403,6 +448,7 @@ def run_engine(
     center: list[float],
     size: list[float],
     outdir: Path,
+    search: dict[str, Any],
 ) -> dict[str, Any]:
     raw = outdir / f"{engine}_poses.pdbqt"
     log_path = outdir / f"{engine}.log"
@@ -414,9 +460,12 @@ def run_engine(
         size,
         args.seed,
         raw,
+        search,
     )
     command[0] = executable
-    result = subprocess.run(command, text=True, capture_output=True, check=False)
+    result = subprocess.run(
+        command, stdin=subprocess.DEVNULL, text=True, capture_output=True, check=False
+    )
     log_path.write_text(
         result.stdout + "\n--- STDERR ---\n" + result.stderr, encoding="utf-8"
     )
@@ -431,9 +480,19 @@ def run_engine(
     return {
         "engine": engine,
         "status": "completed" if poses else "failed",
+        "executable": {"path": executable, "version": engine_version(executable)},
         "returncode": result.returncode,
         "command": command,
+        "search": dict(search),
         "raw_output": str(raw.resolve()),
+        "artifacts": {
+            kind: reference
+            for kind, reference in (
+                ("raw_poses", file_reference(raw)),
+                ("log", file_reference(log_path)),
+            )
+            if reference is not None
+        },
         "poses": poses,
         "reason": None if poses else reason or "No valid pose output was produced.",
     }
@@ -460,7 +519,9 @@ def main() -> None:
     run = sub.add_parser("run")
     run.add_argument("--backend", choices=("auto", "gnina", "vina"), required=True)
     run.add_argument(
-        "--profile", choices=("wsl2-gpu", "linux-gpu", "cpu-fallback", "container-gpu"), required=True
+        "--profile",
+        choices=("wsl2-gpu", "linux-gpu", "cpu-fallback", "container-gpu"),
+        required=True,
     )
     run.add_argument("--receptor", required=True)
     run.add_argument("--ligand", required=True)
@@ -477,16 +538,51 @@ def main() -> None:
         help="angstroms added on every side of the reference ligand (default: 4.0)",
     )
     run.add_argument("--seed", type=int, required=True)
+    run.add_argument(
+        "--exhaustiveness",
+        type=int,
+        default=8,
+        help="how hard the engine searches each pose (both engines' own default: 8)",
+    )
+    run.add_argument(
+        "--num-modes",
+        type=int,
+        default=9,
+        help="how many poses to keep (default: 9)",
+    )
+    run.add_argument(
+        "--cpu",
+        type=int,
+        default=1,
+        help="CPU threads the engine may use; fixed so a rerun searches the same way (default: 1)",
+    )
+    run.add_argument(
+        "--cnn-scoring",
+        choices=("none", "rescore", "refinement", "all"),
+        default="rescore",
+        help="GNINA CNN stage, recorded in the manifest and ignored by Vina (default: rescore)",
+    )
     run.add_argument("--environment-receipt", required=True)
     run.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
 
     receptor = Path(args.receptor).resolve()
     ligand = Path(args.ligand).resolve()
+    started_at = stamp()
     try:
         if not receptor.is_file() or not ligand.is_file():
             raise DockingError("Receptor and ligand input files are required")
         receipt = read_json(Path(args.environment_receipt))
+        if args.exhaustiveness < 1 or args.num_modes < 1 or args.cpu < 1:
+            raise DockingError(
+                "--exhaustiveness, --num-modes and --cpu must each be at least 1."
+            )
+        search = {
+            "exhaustiveness": args.exhaustiveness,
+            "num_modes": args.num_modes,
+            "cpu": args.cpu,
+            "cnn_scoring": args.cnn_scoring,
+        }
         explicit = args.center is not None and args.size is not None
         if explicit == bool(args.autobox_ligand):
             raise DockingError(
@@ -499,7 +595,9 @@ def main() -> None:
         else:
             reference = Path(args.autobox_ligand).resolve()
             if not reference.is_file():
-                raise DockingError("Reference ligand file is required for --autobox-ligand")
+                raise DockingError(
+                    "Reference ligand file is required for --autobox-ligand"
+                )
             if args.autobox_padding <= 0:
                 raise DockingError("--autobox-padding must be greater than zero")
             center, size = box_from_reference(reference, args.autobox_padding)
@@ -528,7 +626,7 @@ def main() -> None:
         for engine in route:
             executable = receipt_executable(receipt, engine)
             attempt = run_engine(
-                engine, executable, args, center, size, args.output_dir
+                engine, executable, args, center, size, args.output_dir, search
             )
             runs.append(attempt)
             if attempt["status"] == "completed":
@@ -538,25 +636,35 @@ def main() -> None:
         manifest = {
             "schema_version": "1.0",
             "artifact_type": "docking_manifest",
-            "created_at": stamp(),
+            "created_at": started_at,
             "inputs": {
                 "receptor": {"path": str(receptor), "sha256": digest(receptor)},
                 "ligand": {"path": str(ligand), "sha256": digest(ligand)},
             },
-            "receptor": {"path": str(receptor)},
+            "receptor": {"path": str(receptor), "sha256": digest(receptor)},
             "engine": successful["engine"] if successful else None,
+            "engine_executable": successful["executable"] if successful else None,
+            "search": search,
             "engine_attempts": [
                 {k: v for k, v in r.items() if k != "poses"} for r in runs
             ],
             "seed": args.seed,
             "search_box": {"center": center, "size": size, **box_basis},
             "environment_receipt": {
-                "path": str(Path(args.environment_receipt).resolve()),
+                **file_reference(Path(args.environment_receipt)),
                 "ready": receipt.get("ready"),
+                "profile": args.profile,
             },
             "backend_fallback": backend_fallback_reason(runs, successful),
-            "warnings": [],
-            "timestamps": {"completed_at": stamp()},
+            "warnings": (
+                [
+                    "Vina produced these poses, so --cnn-scoring was recorded but not applied; "
+                    "the scores are Vina's own."
+                ]
+                if successful and successful["engine"] == "vina" and args.cnn_scoring != "none"
+                else []
+            ),
+            "timestamps": {"started_at": started_at, "completed_at": stamp()},
         }
         (args.output_dir / "docking_manifest.json").write_text(
             json.dumps(manifest, indent=2) + "\n", encoding="utf-8"

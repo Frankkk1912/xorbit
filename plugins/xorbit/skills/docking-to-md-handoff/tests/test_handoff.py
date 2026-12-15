@@ -29,6 +29,10 @@ def write_pose(path: Path, atom_names: list[str]) -> None:
     path.write_text("MODEL 1\n" + "".join(records) + "ENDMDL\n")
 
 
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def write_gro(path: Path, atom_names: list[str]) -> None:
     records = []
     for index, name in enumerate(atom_names, start=1):
@@ -46,13 +50,17 @@ def make_inputs(root: Path, pose_names: list[str], gro_names: list[str], *, coor
     write_pose(pose, pose_names)
     topology.write_text("[ atoms ]\n")
     write_gro(coordinates, gro_names)
-    manifest.write_text(json.dumps({"receptor": {"path": "receptor.pdbqt"}}))
+    receptor = root / "receptor.pdbqt"
+    receptor.write_text("RECEPTOR\n")
+    manifest.write_text(
+        json.dumps({"inputs": {"receptor": {"path": str(receptor), "sha256": sha256(receptor)}}})
+    )
     pose_entry = {"pose_id": "pose_001", "source_file": str(pose)}
     if coordinate_file:
         pose_entry["coordinate_file"] = coordinate_reference(pose)
     poses.write_text(json.dumps({"poses": [pose_entry]}))
     params.write_text(json.dumps({"ligand_identity": "LIG", "net_charge": 0, "force_field": "amber-gaff", "topology": str(topology), "coordinates": str(coordinates), "validation": {"status": "validated"}, "provenance": {"tool": "test"}}))
-    return {"pose": pose, "topology": topology, "coordinates": coordinates, "manifest": manifest, "poses": poses, "params": params}
+    return {"pose": pose, "topology": topology, "coordinates": coordinates, "manifest": manifest, "poses": poses, "params": params, "receptor": receptor}
 
 
 def create_command(root: Path, inputs: dict[str, Path], system_type: str = "protein-ligand") -> list[str]:
@@ -136,6 +144,32 @@ class HandoffCliTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             validation = json.loads((root / "validation.json").read_text())
             self.assertIn("ligand.topology hash does not match", validation["failures"])
+
+
+    def test_create_refuses_a_docking_manifest_that_records_no_receptor_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inputs = make_inputs(root, ["C1", "C2", "C3"], ["C1", "C2", "C3"])
+            inputs["manifest"].write_text(json.dumps({"receptor": {"path": str(inputs["receptor"])}}))
+            result = subprocess.run(create_command(root, inputs), capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("without a hash", result.stderr)
+
+    def test_validate_refuses_a_receptor_changed_after_the_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inputs = make_inputs(root, ["C1", "C2", "C3"], ["C1", "C2", "C3"])
+            subprocess.run(create_command(root, inputs), check=True, capture_output=True)
+            inputs["receptor"].write_text("EDITED RECEPTOR\n")
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "validate", "--handoff", str(root / "md_handoff.json"),
+                 "--output", str(root / "validation.json")],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            report = json.loads((root / "validation.json").read_text())
+            self.assertIn("receptor hash does not match", " ".join(report["failures"]))
 
 
 if __name__ == "__main__":

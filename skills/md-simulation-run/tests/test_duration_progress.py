@@ -145,7 +145,8 @@ class DurationProgressTests(unittest.TestCase):
             coordinates.write_text("ligand\n3\n    1LIG     C1    1   0.100   0.100   0.100\n    1LIG     C2    2   0.200   0.200   0.200\n    1LIG     C3    3   0.300   0.300   0.300\n   1.00000   1.00000   1.00000\n")
             receipt = root / "environment_receipt.json"
             receipt.write_text(json.dumps({"schema_version": "1.1", "artifact_type": "molecular_modeling_environment_receipt", "created_at": dt.datetime.now(dt.timezone.utc).isoformat(), "profile": "wsl2-gpu", "ready": True, "report": {"tools": {"gmx": {"available": False}}, "gromacs_container": {"available": True, "digest": "nvcr.io/nvidia/gromacs@sha256:" + "d" * 64}}}))
-            docking_manifest = root / "docking_manifest.json"; docking_manifest.write_text(json.dumps({"receptor": {"path": "receptor.pdbqt"}}))
+            receptor_pdbqt = root / "receptor.pdbqt"; receptor_pdbqt.write_text("RECEPTOR\n")
+            docking_manifest = root / "docking_manifest.json"; docking_manifest.write_text(json.dumps({"inputs": {"receptor": {"path": str(receptor_pdbqt), "sha256": hashlib.sha256(receptor_pdbqt.read_bytes()).hexdigest()}}}))
             ranked_poses = root / "ranked_poses.json"; ranked_poses.write_text(json.dumps({"poses": [{"pose_id": "pose_001", "source_file": str(pose), "coordinate_file": {"path": str(pose), "sha256": hashlib.sha256(pose.read_bytes()).hexdigest(), "format": "pdbqt"}}]}))
             parameters = root / "ligand_parameters.json"; parameters.write_text(json.dumps({"ligand_identity": "LIG", "net_charge": 0, "force_field": "amber-gaff", "topology": str(topology), "coordinates": str(coordinates), "validation": {"status": "validated"}}))
             handoff = root / "md_handoff.json"

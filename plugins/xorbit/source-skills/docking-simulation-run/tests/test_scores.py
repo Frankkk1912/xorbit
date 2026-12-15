@@ -14,6 +14,9 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
+SEARCH = {"exhaustiveness": 8, "num_modes": 9, "cpu": 1, "cnn_scoring": "rescore"}
+
+
 class ScoreParsingTests(unittest.TestCase):
     def test_gnina_scores_keep_engine_specific_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -145,6 +148,8 @@ class ScoreParsingTests(unittest.TestCase):
             ligand.write_text("LIGAND\n")
 
             def fake_run(command, **_):
+                if "--version" in command:
+                    return SimpleNamespace(returncode=0, stdout="AutoDock Vina v1.2.5\n", stderr="")
                 output = Path(command[command.index("--out") + 1])
                 output.write_text(
                     "MODEL 1\nREMARK VINA RESULT: -7.2 0.0 0.0\n"
@@ -160,14 +165,55 @@ class ScoreParsingTests(unittest.TestCase):
                     [1.0, 2.0, 3.0],
                     [10.0, 10.0, 10.0],
                     root,
+                    SEARCH,
                 )
             self.assertEqual(result["command"][0], "fake-vina")
             self.assertEqual(result["status"], "completed")
+            self.assertEqual(result["search"], SEARCH)
+            self.assertEqual(
+                result["artifacts"]["raw_poses"]["sha256"],
+                MODULE.digest(root / "vina_poses.pdbqt"),
+            )
+            self.assertIn("log", result["artifacts"])
+            self.assertEqual(result["executable"]["version"], "AutoDock Vina v1.2.5")
             coordinate = result["poses"][0]["coordinate_file"]
             self.assertTrue(Path(coordinate["path"]).is_file())
             self.assertEqual(
                 coordinate["sha256"], MODULE.digest(Path(coordinate["path"]))
             )
+
+
+class SearchSettingTests(unittest.TestCase):
+    """Nothing about the search may be left to an engine default."""
+
+    def command(self, engine, **overrides):
+        return MODULE.engine_command(
+            engine,
+            Path("/r.pdbqt"),
+            Path("/l.pdbqt"),
+            [1.0, 2.0, 3.0],
+            [10.0, 10.0, 10.0],
+            7,
+            Path("/out.pdbqt"),
+            {**SEARCH, **overrides},
+        )
+
+    def test_both_engines_state_the_search_effort_and_the_thread_count(self):
+        for engine in ("gnina", "vina"):
+            command = self.command(engine, exhaustiveness=32, num_modes=5, cpu=4)
+            self.assertEqual(command[command.index("--exhaustiveness") + 1], "32")
+            self.assertEqual(command[command.index("--num_modes") + 1], "5")
+            self.assertEqual(command[command.index("--cpu") + 1], "4")
+            self.assertEqual(command[command.index("--seed") + 1], "7")
+
+    def test_the_cnn_stage_is_passed_to_gnina_and_not_to_vina(self):
+        self.assertEqual(
+            self.command("gnina", cnn_scoring="refinement")[
+                self.command("gnina", cnn_scoring="refinement").index("--cnn_scoring") + 1
+            ],
+            "refinement",
+        )
+        self.assertNotIn("--cnn_scoring", self.command("vina"))
 
 
 class FallbackReasonTests(unittest.TestCase):

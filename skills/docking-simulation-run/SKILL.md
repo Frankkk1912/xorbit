@@ -25,6 +25,7 @@ search box exactly.
 ```bash
 uv run scripts/docking_run.py run --backend auto --profile wsl2-gpu --receptor receptor.pdbqt \
   --ligand ligand.pdbqt --center 10,12,8 --size 20,20,20 --seed 7 \
+  --exhaustiveness 8 --num-modes 9 --cpu 1 --cnn-scoring rescore \
   --environment-receipt environment_receipt.json --output-dir docking
 ```
 
@@ -44,6 +45,19 @@ a Vina fallback, and reproducible from the manifest. `search_box.basis` is
 `reference-ligand` with the reference path, its SHA256, and the padding, or
 `explicit` when `--center`/`--size` were given. Exactly one of the two forms is
 accepted.
+
+## How hard the search is
+
+Nothing about the search is left to an engine default. `--exhaustiveness`
+(default 8), `--num-modes` (9), `--cpu` (1) and, for GNINA, `--cnn-scoring`
+(`rescore`) are always passed on the command line and recorded in
+`docking_manifest.json` under `search`, together with the engine's own version
+string. A rerun from the manifest is the same run; a run with a different
+search effort is visibly a different one. Raise `--exhaustiveness` (16 or 32)
+for a large or shallow pocket, and raise `--cpu` to use more cores — note that
+the thread count changes the search, so keep it fixed across the runs you mean
+to compare. `--cnn-scoring` is recorded even when Vina ends up producing the
+poses, and the manifest then carries a warning saying the scores are Vina's.
 
 Outputs are `docking_manifest.json`, `ranked_poses.json`, raw engine output,
 `individual-poses/pose_###.pdbqt`, `docking_report.md`, and a command log.
@@ -65,5 +79,8 @@ never described as experimental affinities.
   absolute executable path. The runner uses that receipt-bound path instead of
   re-resolving the engine through `PATH`.
 - If both engines fail, execution stops with saved diagnostics.
+- The manifest records the receptor and ligand, the environment receipt, the
+  raw pose file and the engine log, each with its SHA256, so the handoff can
+  check that the receptor the MD system is built on is the one that was docked.
 - A run whose MODEL count cannot be matched one-to-one with ranked poses fails
   instead of emitting ambiguous MD starting coordinates.

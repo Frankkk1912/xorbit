@@ -117,6 +117,28 @@ print("mdrun:", " ".join(stage["command"]))
 sys.exit(0 if grompp["status"] == stage["status"] == "completed" else 1)
 PY
 
+echo "== figure with provenance (matplotlib, SciPy and fonts in the image) =="
+# Synthetic series: this step checks that the plotting stack renders and that a
+# figure carries a fingerprint, not that the numbers mean anything.
+cd "$OUT"
+python - distance.xvg <<'PY'
+import math, sys
+rows = "".join(f"{i * 10:g} {1.2 + 0.1 * math.sin(i / 7):.4f}\n" for i in range(200))
+open(sys.argv[1], "w").write('@    xaxis  label "Time (ps)"\n' + rows)
+PY
+xorbit md-plot advanced-geometry --sys1-dist distance.xvg --metric-name "Smoke-test distance" \
+	--output "$OUT/figure" --formats png --stamp >/dev/null
+xorbit md-plot verify --figure "$OUT/figure.png" >/dev/null
+python - "$OUT/figure.png" <<'PY'
+import sys
+from PIL import Image
+with Image.open(sys.argv[1]) as image:
+    font = image.info.get("Software", "")
+    print("figure:", image.size[0], "x", image.size[1], "|", font)
+    print("fingerprint:", image.info.get("xorbit-data-sha256", "")[:16])
+sys.exit(0 if image.info.get("xorbit-data-sha256") else 1)
+PY
+
 echo "== MCP server =="
 xorbit mcp --self-check
 
