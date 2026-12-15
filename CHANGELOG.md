@@ -5,6 +5,84 @@ AI4S Workbench up to v0.1.0 and is XORBIT from then on.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+First release under the name XORBIT. Everything below the "Analysis, figures
+and provenance" block was already on `main`; this release adds that block and
+the fixes after it.
+
+### Analysis, figures and provenance
+
+- `md-analyze` now writes `analysis_manifest.json`: the TPR and XTC by SHA256,
+  the GROMACS that ran, every command with the groups it was given and its
+  log, and the SHA256 of every output. `md-analyze verify` re-hashes them.
+  `--md-manifest` binds the analysis to a completed MD stage, and
+  `--environment-receipt` makes it use the receipt-bound `gmx`.
+- `md-analyze basic` builds one named index file and passes `-n` to every
+  later command. Before, the index was generated and never used, so `gmx
+  hbond` silently measured protein-protein hydrogen bonds while the figure
+  called them interfacial. The file is now `hbonds_protein.xvg`, named for
+  what it holds.
+- `md-analyze basic --ligand-resname LIG` adds the measurements a
+  docking-to-MD run exists for: ligand heavy-atom RMSD after a protein fit,
+  minimum protein-ligand distance, contacts within 0.4 nm, and
+  protein-ligand hydrogen bonds.
+- An analysis no longer skips a step because an output file already exists.
+  It refuses a folder that holds results unless `--overwrite` is given, so one
+  trajectory's numbers can never be reported for another.
+- `md-plot` writes a fingerprint of the input data into every figure (PNG,
+  PDF, SVG and TIFF) and a `<prefix>_figure_manifest.json` beside it, the way
+  XSTARS does for its figures. `md-plot verify` checks the figure against the
+  manifest and the manifest against the data. Data files are checked against
+  the analysis manifest as they are read, so an edited file stops the figure.
+- `md-plot advanced-fel` takes the temperature from the run instead of
+  assuming 300 K while every template runs at 310 K.
+- Figure fixes: the moving average is centered instead of lagging by half a
+  window; the mean and standard deviation are printed as a note instead of a
+  band across the whole panel, and say which window they cover; the DSSP
+  residue axis is no longer upside down for `gmx dssp` output; the free-energy
+  landscape uses a grid sized to the number of frames; geometry and RDF axes
+  follow the unit the file states instead of labelling picoseconds as
+  nanoseconds; the 600 dpi TIFF is written only when asked for.
+
+### Docking, alignment and the audit chain
+
+- `dock run` passes and records `--exhaustiveness`, `--num-modes`, `--cpu` and
+  GNINA's `--cnn-scoring`; nothing about the search is left to a default. The
+  manifest also records the engine's version, the environment receipt's hash,
+  the receptor's hash, and the hash of the raw pose file and the engine log.
+- The MD handoff reads the receptor from the hashed `inputs` record and
+  verifies it, instead of taking an unhashed path.
+- The ligand pose alignment is a least-squares rigid fit over every mapped
+  heavy atom (Horn's quaternion method) instead of a frame built from the
+  first three shared atoms, and reports the largest single deviation and any
+  heavy atom without a partner. A ligand whose conformation differs from the
+  docked pose is now told apart from one that is merely misplaced.
+- `ligand-params finalize` checks that the topology's atom charges add up to
+  the net charge the ligand was parameterized for, and records the sum.
+- `assemble` caps `--preion-maxwarn` at 2, as `md-run grompp-plan` already
+  did, and the plan is re-checked when it is executed.
+- The MCP server appends every `run_command` call to
+  `.xorbit/command-log.jsonl`, so pass-through tools such as `obabel` and
+  `pdb2gmx` leave a record too.
+- The MD run manifest records the environment receipt's hash, and large files
+  are hashed in blocks instead of being read into memory.
+- The NVT and NPT templates carry the same `DispCorr` as production, and the
+  manual `gmx grompp ... -maxwarn 2` example is gone.
+- The images install Liberation Sans, so figures made in the container match
+  figures made locally instead of falling back to DejaVu Sans.
+
+### Engineering
+
+- CI runs every Python test suite; none is deferred. The docking-visualization
+  suite had been skipped by default.
+- `npm run sync` also writes the public `skills/` copy at the repository root,
+  and `npm run check` reports drift there, so it cannot quietly diverge from
+  `source-skills/`.
+- Scripts that had been compressed into 600-character one-line statements are
+  formatted normally.
+
+
 - Added an experimental CPU Docker runtime image (`plugins/xorbit/Dockerfile`):
   AutoDock Vina, GROMACS, Open Babel, acpype, DSSP and gmx_MMPBSA at pinned
   versions, the locked Python runtime and an `xorbit` command for the packaged

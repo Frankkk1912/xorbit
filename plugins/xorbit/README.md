@@ -282,7 +282,8 @@ xorbit/
 ```
 
 `source-skills/` is the editable source of truth. Run `npm run sync` to refresh
-`skills/` and generated manifests, then run `npm run check` and `npm test`.
+`skills/`, the repository's public `skills/` copy and the generated manifests,
+then run `npm run check` and `npm test`.
 The release workflow packages the public plugin directly from this repository.
 
 ## Development
@@ -296,7 +297,7 @@ npm test
 npm run check
 ```
 
-`npm test` invokes `scripts/run-tests.mjs`, which runs the Node contract tests in `tests/` plus the listed Python skill test suites through locked `uv` execution. `npm run check` combines assembly integrity checking with plugin verification. Use `npm run sync` only when intentionally regenerating the bundled skills and manifests from their source.
+`npm test` invokes `scripts/run-tests.mjs`, which runs the Node contract tests in `tests/` plus every Python skill test suite through locked `uv` execution; no suite is deferred, and `tests/manifest.test.mjs` fails if a skill with a `tests/` folder is left out of the runner. `npm run check` combines assembly integrity checking with plugin verification. Use `npm run sync` only when intentionally regenerating the bundled skills and manifests from their source.
 
 ## License
 

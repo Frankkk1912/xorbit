@@ -2,7 +2,7 @@
 
 [中文文档](README_CN.md)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](LICENSE) [![Last release: v0.1.0](https://img.shields.io/badge/Last%20release-v0.1.0-2563EB.svg)](https://github.com/Frankkk1912/xorbit/releases/tag/v0.1.0)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](LICENSE) [![Last release: v0.2.0](https://img.shields.io/badge/Last%20release-v0.2.0-2563EB.svg)](https://github.com/Frankkk1912/xorbit/releases/tag/v0.2.0)
 
 > **eXaminable Orchestration of Receptor Binding, Interactions & Trajectories.** An auditable docking-to-molecular-dynamics workflow for coding agents.
 
@@ -21,7 +21,8 @@ Safety boundaries are explicit. Onboarding fails closed, makes no silent privile
 - Run GNINA-preferred or explicit AutoDock Vina fallback docking with normalized poses, engine-specific scores, manifests, and reports.
 - Analyze protein–ligand or protein–protein contacts and generate editable ChimeraX-first or PyMOL-fallback scenes.
 - Parameterize ligands, bind protected inputs into `md_handoff.json`, and fail closed when topology, force-field, or hashes do not match.
-- Run staged GROMACS energy minimization, NVT, NPT, and production; then analyze RMSD, RMSF, Rg, SASA, DSSP, PCA, or DCCM and create traceable figures.
+- Run staged GROMACS energy minimization, NVT, NPT, and production; then measure RMSD, RMSF, Rg, SASA, DSSP, ligand stability, PCA or DCCM, each run leaving an analysis manifest with the trajectory's hash, every command, and the hash of every file it produced.
+- Draw the figures from that analysis with a fingerprint of the data inside each file and a figure manifest beside it, so `md-plot verify` can tell whether a figure still matches the data it was drawn from.
 
 <!-- Screenshot: ChimeraX or PyMOL 3D render of a docked complex. -->
 
@@ -159,7 +160,7 @@ xorbit/
 
 ## Development
 
-Keep private data and local Agent state out of Git, and edit generated areas only through their source workflows. Edit `source-skills/`, then regenerate and verify:
+Keep private data and local Agent state out of Git, and edit generated areas only through their source workflows. Edit `source-skills/`, then regenerate and verify (`npm run sync` also refreshes the public `skills/` copy at the repository root, and `npm run check` reports any drift there):
 
 ```bash
 cd plugins/xorbit

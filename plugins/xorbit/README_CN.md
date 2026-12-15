@@ -282,7 +282,7 @@ xorbit/
 ```
 
 `source-skills/` 是唯一可编辑源。运行 `npm run sync` 更新 `skills/` 和生成的
-manifest，然后运行 `npm run check` 与 `npm test`。发布工作流直接从此公开仓库
+manifest（包括仓库根目录对外公开的 `skills/` 副本），然后运行 `npm run check` 与 `npm test`。发布工作流直接从此公开仓库
 打包插件。
 
 ## 开发（Development）
@@ -296,7 +296,7 @@ npm test
 npm run check
 ```
 
-`npm test` 会调用 `scripts/run-tests.mjs`，通过锁定的 `uv` 执行来运行 `tests/` 中的 Node 契约测试及列出的 Python 技能测试套件。`npm run check` 会组合执行装配完整性检查与插件验证。只有在明确需要从源技能重新生成已打包技能与 manifest 时，才使用 `npm run sync`。
+`npm test` 会调用 `scripts/run-tests.mjs`，通过锁定的 `uv` 执行来运行 `tests/` 中的 Node 契约测试，以及每一个 Python 技能测试套件；不再有被默认跳过的套件，若某个带 tests 目录的技能没有列入执行器，`tests/manifest.test.mjs` 会直接失败。`npm run check` 会组合执行装配完整性检查与插件验证。只有在明确需要从源技能重新生成已打包技能与 manifest 时，才使用 `npm run sync`。
 
 ## 许可证（License）
 
