@@ -215,13 +215,29 @@ function bundleManifest() {
 	};
 }
 
+// The public repository also keeps a browsable copy of every skill at
+// <repo>/skills. It is generated from the same sources, so it cannot drift.
+const publicCopyRoot = resolve(repoRoot, "skills");
+function mirrorsPublicCopy() {
+	return (
+		existsSync(publicCopyRoot) &&
+		publicCopyRoot !== skillSourceRoot &&
+		publicCopyRoot !== resolve(pluginRoot, "skills")
+	);
+}
+
 export function syncPlugin() {
+	const targets = (destination) => [
+		resolve(pluginRoot, destination),
+		...(mirrorsPublicCopy() ? [resolve(repoRoot, destination)] : []),
+	];
 	for (const [source, destination] of bundles) {
 		const from = resolve(skillSourceRoot, source);
-		const to = resolve(pluginRoot, destination);
 		if (!existsSync(from)) throw new Error(`Missing source skill: ${from}`);
-		rmSync(to, { recursive: true, force: true });
-		cpSync(from, to, { recursive: true, filter: (path) => !excluded(path) });
+		for (const to of targets(destination)) {
+			rmSync(to, { recursive: true, force: true });
+			cpSync(from, to, { recursive: true, filter: (path) => !excluded(path) });
+		}
 	}
 	for (const [path, render] of generated) {
 		const content = renderManifest(render);
@@ -244,6 +260,13 @@ export function checkPluginAssembly() {
 				treeHash(resolve(pluginRoot, destination)),
 		)
 		.map(([source, destination]) => `${source} -> ${destination}`);
+	if (mirrorsPublicCopy())
+		for (const [source, destination] of bundles)
+			if (
+				treeHash(resolve(skillSourceRoot, source)) !==
+				treeHash(resolve(repoRoot, destination))
+			)
+				drift.push(`${source} -> <repo>/${destination}`);
 	for (const [path, render] of generated)
 		if (!semanticJsonEquals(path, renderManifest(render)))
 			drift.push(`manifest:${relative(pluginRoot, path)}`);

@@ -6,23 +6,39 @@ import subprocess
 import json
 from collections import defaultdict
 
+
 def detect_ligand(pdb_path):
     """Parses PDB to find the largest HETATM residue (ignoring solvent/ions)."""
-    exclude_resnames = {"HOH", "WAT", "NA", "CL", "MG", "CA", "ZN", "K", "SO4", "PO4", "EDO", "GOL", "PEG"}
+    exclude_resnames = {
+        "HOH",
+        "WAT",
+        "NA",
+        "CL",
+        "MG",
+        "CA",
+        "ZN",
+        "K",
+        "SO4",
+        "PO4",
+        "EDO",
+        "GOL",
+        "PEG",
+    }
     ligand_counts = defaultdict(int)
-    
-    with open(pdb_path, 'r', encoding='utf-8', errors='ignore') as f:
+
+    with open(pdb_path, "r", encoding="utf-8", errors="ignore") as f:
         for line in f:
             if line.startswith("HETATM"):
                 resname = line[17:20].strip()
                 if resname not in exclude_resnames:
                     ligand_counts[resname] += 1
-                    
+
     if not ligand_counts:
         return None, []
-        
+
     sorted_ligands = sorted(ligand_counts.items(), key=lambda x: x[1], reverse=True)
     return sorted_ligands[0][0], [k for k, v in sorted_ligands]
+
 
 def generate_chimerax_script(pdb_path, lig_name, output_dir):
     """Generates a customized ChimeraX python script for 3D rendering."""
@@ -78,11 +94,14 @@ render()
         f.write(script_content)
     return out_file
 
+
 def generate_2d_diagram(pdb_path, lig_name, output_dir):
     """Generates a ProLIF script and runs it to produce a 2D HTML diagram."""
     pdb_abs = os.path.abspath(pdb_path).replace("\\", "/")
-    html_out = os.path.abspath(os.path.join(output_dir, f"2d_interaction_{lig_name}.html")).replace("\\", "/")
-    
+    html_out = os.path.abspath(
+        os.path.join(output_dir, f"2d_interaction_{lig_name}.html")
+    ).replace("\\", "/")
+
     # Create a runner script for ProLIF
     prolif_script = os.path.join(output_dir, "_run_prolif.py")
     script_content = f"""import sys
@@ -110,51 +129,80 @@ print("2D Diagram saved to {html_out}")
 """
     with open(prolif_script, "w") as f:
         f.write(script_content)
-        
+
     print("Generating 2D interaction diagram via ProLIF...")
     # Run the script using uv to ensure dependencies are available
-    subprocess.run(["uv", "run", "--with", "prolif", "--with", "MDAnalysis", "--with", "rdkit", "python", prolif_script], capture_output=False)
-    
+    subprocess.run(
+        [
+            "uv",
+            "run",
+            "--with",
+            "prolif",
+            "--with",
+            "MDAnalysis",
+            "--with",
+            "rdkit",
+            "python",
+            prolif_script,
+        ],
+        capture_output=False,
+    )
+
     # Cleanup runner
     if os.path.exists(prolif_script):
         os.remove(prolif_script)
-        
+
     return html_out
 
+
 def main():
-    parser = argparse.ArgumentParser(description="Generate 3D and 2D docking visualization scripts/images.")
+    parser = argparse.ArgumentParser(
+        description="Generate 3D and 2D docking visualization scripts/images."
+    )
     parser.add_argument("--pdb", required=True, help="Path to the complex PDB file")
-    parser.add_argument("--output-dir", required=True, help="Directory to save the generated scripts and diagrams")
-    parser.add_argument("--ligand-name", help="Optional: 3-letter code of the ligand (auto-detected if omitted)")
-    
+    parser.add_argument(
+        "--output-dir",
+        required=True,
+        help="Directory to save the generated scripts and diagrams",
+    )
+    parser.add_argument(
+        "--ligand-name",
+        help="Optional: 3-letter code of the ligand (auto-detected if omitted)",
+    )
+
     args = parser.parse_args()
-    
+
     if not os.path.exists(args.pdb):
         print(f"Error: PDB file not found: {args.pdb}")
         sys.exit(1)
-        
+
     os.makedirs(args.output_dir, exist_ok=True)
-    
+
     lig_name = args.ligand_name
     if not lig_name:
         lig_name, candidates = detect_ligand(args.pdb)
         if not lig_name:
             print("Error: No suitable HETATM ligand found in the PDB file.")
             sys.exit(1)
-        print(f"Auto-detected ligand: {lig_name} (Other candidates: {', '.join(candidates)})")
+        print(
+            f"Auto-detected ligand: {lig_name} (Other candidates: {', '.join(candidates)})"
+        )
     else:
         print(f"Using provided ligand name: {lig_name}")
-        
+
     # Generate 3D Script
     cxc_script = generate_chimerax_script(args.pdb, lig_name, args.output_dir)
     print(f"Success! Generated ChimeraX script: {cxc_script}")
-    
+
     # Generate 2D Diagram
     html_out = generate_2d_diagram(args.pdb, lig_name, args.output_dir)
     print(f"Success! Generated 2D Interaction Diagram: {html_out}")
     print("\nNext steps:")
     print(f"1. 3D: Open ChimeraX and run: open {os.path.basename(cxc_script)}")
-    print(f"2. 2D: Open {os.path.basename(html_out)} in any web browser and take a screenshot.")
+    print(
+        f"2. 2D: Open {os.path.basename(html_out)} in any web browser and take a screenshot."
+    )
+
 
 if __name__ == "__main__":
     main()

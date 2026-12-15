@@ -207,7 +207,9 @@ def _warnable(command: str, comment: str | None = None) -> list[str]:
     return lines
 
 
-def _script_lines(config: dict[str, Any], config_path: Path, output_dir: Path) -> list[str]:
+def _script_lines(
+    config: dict[str, Any], config_path: Path, output_dir: Path
+) -> list[str]:
     structure_path = _resolve_path(config["structure"]["path"], config_path.parent)
     output = config.get("output", {})
     image_name = output.get("image_name", "protein_complex.png")
@@ -228,8 +230,8 @@ def _script_lines(config: dict[str, Any], config_path: Path, output_dir: Path) -
         "    try:",
         "        run(session, cmd)",
         "    except Exception as exc:",
-        "        WARNINGS.append(f\"{cmd!r} -> {exc}\")",
-        "        print(f\"[WARN] {cmd!r} -> {exc}\")",
+        '        WARNINGS.append(f"{cmd!r} -> {exc}")',
+        '        print(f"[WARN] {cmd!r} -> {exc}")',
         "",
         f"r({_py_string('open ' + str(structure_path).replace(os.sep, '/'))})",
         "r('~select')",
@@ -256,7 +258,9 @@ def _script_lines(config: dict[str, Any], config_path: Path, output_dir: Path) -
             lines.extend(_warnable(f"color {selection} {color} target s"))
             transparency = domain.get("surface_transparency")
             if transparency is not None:
-                lines.extend(_warnable(f"transparency {selection} {transparency} target s"))
+                lines.extend(
+                    _warnable(f"transparency {selection} {transparency} target s")
+                )
         lines.append("")
 
     for group in _ensure_list(config, "interface_groups"):
@@ -276,7 +280,9 @@ def _script_lines(config: dict[str, Any], config_path: Path, output_dir: Path) -
                 lines.extend(_warnable(f"color {selection} {group['color']} target s"))
             transparency = group.get("surface_transparency")
             if transparency is not None:
-                lines.extend(_warnable(f"transparency {selection} {transparency} target s"))
+                lines.extend(
+                    _warnable(f"transparency {selection} {transparency} target s")
+                )
         lines.append("")
 
     for distance in _ensure_list(config, "distances"):
@@ -315,7 +321,11 @@ def _script_lines(config: dict[str, Any], config_path: Path, output_dir: Path) -
         lines.extend(_warnable(" ".join(parts), f"Label: {text}"))
     lines.append("")
 
-    lines.extend(_warnable(f"set bgColor {view.get('background', 'white')}", "Global publication style"))
+    lines.extend(
+        _warnable(
+            f"set bgColor {view.get('background', 'white')}", "Global publication style"
+        )
+    )
     if view.get("silhouettes", True):
         lines.extend(
             _warnable(
@@ -327,7 +337,11 @@ def _script_lines(config: dict[str, Any], config_path: Path, output_dir: Path) -
     if view.get("orient", True):
         lines.extend(_warnable("view orient"))
     for turn in view.get("turns", []):
-        if isinstance(turn, dict) and turn.get("axis") and turn.get("angle") is not None:
+        if (
+            isinstance(turn, dict)
+            and turn.get("axis")
+            and turn.get("angle") is not None
+        ):
             lines.extend(_warnable(f"turn {turn['axis']} {turn['angle']}"))
     if view.get("focus"):
         lines.extend(_warnable(f"view {view['focus']}"))
@@ -344,7 +358,9 @@ def _script_lines(config: dict[str, Any], config_path: Path, output_dir: Path) -
     )
     lines.extend(_warnable(save_cmd, "Save high-resolution render."))
     lines.append("")
-    lines.append(f"with open({_py_string(str(warnings_path))}, 'w', encoding='utf-8') as handle:")
+    lines.append(
+        f"with open({_py_string(str(warnings_path))}, 'w', encoding='utf-8') as handle:"
+    )
     lines.append("    if WARNINGS:")
     lines.append("        handle.write('\\n'.join(WARNINGS) + '\\n')")
     lines.append("    else:")
@@ -374,12 +390,16 @@ def write_script(args: argparse.Namespace) -> int:
 
     script_name = config.get("output", {}).get("script_name", "render_ppi.py")
     script_path = output_dir / script_name
-    warnings_name = config.get("output", {}).get("warnings_name", "render_ppi_warnings.txt")
+    warnings_name = config.get("output", {}).get(
+        "warnings_name", "render_ppi_warnings.txt"
+    )
     warnings_path = output_dir / warnings_name
 
     lines = _script_lines(config, config_path, output_dir)
     script_path.write_text("\n".join(lines), encoding="utf-8")
-    warnings_path.write_text("Script generated; ChimeraX has not been run yet.\n", encoding="utf-8")
+    warnings_path.write_text(
+        "Script generated; ChimeraX has not been run yet.\n", encoding="utf-8"
+    )
 
     print(f"Success! ChimeraX script written to: {script_path}")
     print(f"Warnings file initialized at: {warnings_path}")
@@ -400,7 +420,9 @@ def render_script(args: argparse.Namespace) -> int:
 
     cmd = [chimerax, "--offscreen", "--script", str(script_path)]
     if args.output:
-        print(f"Rendering with ChimeraX; expected image: {Path(args.output).expanduser()}")
+        print(
+            f"Rendering with ChimeraX; expected image: {Path(args.output).expanduser()}"
+        )
     else:
         print("Rendering with ChimeraX.")
     try:
@@ -409,7 +431,9 @@ def render_script(args: argparse.Namespace) -> int:
         print("ChimeraX executable not found; script generation is still complete.")
         return 0
     if completed.returncode != 0:
-        raise ConfigError(f"ChimeraX exited with code {completed.returncode}: {' '.join(cmd)}")
+        raise ConfigError(
+            f"ChimeraX exited with code {completed.returncode}: {' '.join(cmd)}"
+        )
     print("Success! ChimeraX render completed.")
     return 0
 
@@ -420,19 +444,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    template = subparsers.add_parser("template", help="Write an editable JSON config template.")
+    template = subparsers.add_parser(
+        "template", help="Write an editable JSON config template."
+    )
     template.add_argument("--output", required=True, help="Path for the JSON template.")
     template.set_defaults(func=write_template)
 
-    script = subparsers.add_parser("script", help="Generate a ChimeraX Python script from a JSON config.")
-    script.add_argument("--config", required=True, help="Explicit protein-protein visualization config.")
-    script.add_argument("--output-dir", required=True, help="Directory for generated scripts and warnings.")
+    script = subparsers.add_parser(
+        "script", help="Generate a ChimeraX Python script from a JSON config."
+    )
+    script.add_argument(
+        "--config", required=True, help="Explicit protein-protein visualization config."
+    )
+    script.add_argument(
+        "--output-dir",
+        required=True,
+        help="Directory for generated scripts and warnings.",
+    )
     script.set_defaults(func=write_script)
 
-    render = subparsers.add_parser("render", help="Run a generated ChimeraX script with --offscreen.")
-    render.add_argument("--script", required=True, help="Generated ChimeraX Python script.")
+    render = subparsers.add_parser(
+        "render", help="Run a generated ChimeraX script with --offscreen."
+    )
+    render.add_argument(
+        "--script", required=True, help="Generated ChimeraX Python script."
+    )
     render.add_argument("--output", help="Expected image path for status reporting.")
-    render.add_argument("--chimerax", help="Path to ChimeraX executable; defaults to PATH lookup.")
+    render.add_argument(
+        "--chimerax", help="Path to ChimeraX executable; defaults to PATH lookup."
+    )
     render.set_defaults(func=render_script)
 
     return parser
