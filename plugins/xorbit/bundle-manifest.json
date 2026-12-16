@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-15T03:09:13.409Z",
+  "generated_at": "2026-12-16T04:24:19.929Z",
   "source_root": "source-skills",
   "bundles": [
     {
@@ -19,9 +19,14 @@
       "sha256": "f0e9038aac3b5dae57db82fa2941d1412f7314754f64b95a3d9054f91acbbf75"
     },
     {
+      "source": "receptor-preparation",
+      "destination": "skills/receptor-preparation",
+      "sha256": "7507bb573b1e0e0d87ffd8986c4126b7bfca72eda7dcb115d8ae07dd7fb1b73c"
+    },
+    {
       "source": "docking-simulation-run",
       "destination": "skills/docking-simulation-run",
-      "sha256": "8f354721033f9d90d8e6068a47a01ab35d48926c4b6771c9f6d3a560378ef30d"
+      "sha256": "0a67536daaecba0bb6a7ad89feb8e65ec8f0fdc6a9cf320b7300b21db887157f"
     },
     {
       "source": "docking-complex-analysis",
@@ -31,7 +36,7 @@
     {
       "source": "docking-to-md-handoff",
       "destination": "skills/docking-to-md-handoff",
-      "sha256": "fe27e0e61aab8beea0bd99aa108b3b22a14f0cdca8ba5c6d559fd2d297822674"
+      "sha256": "72aa458104da4cea8a442e46e1e4c675e7d62a4b8b012b2674e44751857616e0"
     },
     {
       "source": "docking-visualization",
@@ -51,17 +56,17 @@
     {
       "source": "md-simulation-run",
       "destination": "skills/md-simulation-run",
-      "sha256": "09ac2bae34a57d9a5703515e89e64f3068a8c97bf27b537749f206a6ff2a14ba"
+      "sha256": "6e8cbcdc34d81fd3e8cdaa39d4d364fc6762873e973504ddd363517d2cd7daa2"
     },
     {
       "source": "md-trajectory-analysis",
       "destination": "skills/md-trajectory-analysis",
-      "sha256": "40bf1076583b93ddede11b355cfcb13db98c595a92380608498e0e0f8432ecf8"
+      "sha256": "bbfcf7ab87647d3ea685c8163b1b7a91f7d1194c3863db0461a7adb3c3b92d35"
     },
     {
       "source": "md-simulation-plotting",
       "destination": "skills/md-simulation-plotting",
-      "sha256": "3a182cb4e315b0fa72c175b268818b4ffa08d6c4d201322c7a3057cd9fedf012"
+      "sha256": "e3e35b82537b0ea4c14cc84b2a5c1e2042deeb3047d951660951775391f5fcca"
     }
   ]
 }

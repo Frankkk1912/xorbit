@@ -161,11 +161,12 @@ class ScoreParsingTests(unittest.TestCase):
                 result = MODULE.run_engine(
                     "vina",
                     "fake-vina",
-                    SimpleNamespace(receptor=str(receptor), ligand=str(ligand), seed=7),
+                    SimpleNamespace(receptor=str(receptor), ligand=str(ligand)),
                     [1.0, 2.0, 3.0],
                     [10.0, 10.0, 10.0],
                     root,
                     SEARCH,
+                    7,
                 )
             self.assertEqual(result["command"][0], "fake-vina")
             self.assertEqual(result["status"], "completed")

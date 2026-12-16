@@ -8,6 +8,7 @@ const expected = [
 	"molecular-modeling-environment",
 	"molecular-geometry-common",
 	"docking-project-manager",
+	"receptor-preparation",
 	"docking-simulation-run",
 	"docking-complex-analysis",
 	"docking-to-md-handoff",

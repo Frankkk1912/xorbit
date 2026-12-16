@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-[![许可证：MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](LICENSE) [![上一版：v0.2.0](https://img.shields.io/badge/Last%20release-v0.2.0-2563EB.svg)](https://github.com/Frankkk1912/xorbit/releases/tag/v0.2.0)
+[![许可证：MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](LICENSE) [![上一版：v0.3.0](https://img.shields.io/badge/Last%20release-v0.3.0-2563EB.svg)](https://github.com/Frankkk1912/xorbit/releases/tag/v0.3.0)
 
 > **eXaminable Orchestration of Receptor Binding, Interactions & Trajectories。** 面向 Coding Agent 的可审计分子对接到分子动力学工作流。
 
@@ -114,7 +114,7 @@ codex plugin add xorbit@<marketplace-alias>
 请为受体 [receptor.pdb] 和配体 [ligand.sdf] 创建可审计的 docking 项目。验证 ready 环境凭证，要求我确认质子化、配体电荷、结合位点中心与 box size；GNINA GPU 能力通过验证时运行 GNINA，否则明确记录 Vina 回退。排序单个 pose、分析接触信息并准备以 ChimeraX 为先的可视化；不要把 docking score 转述为结合能结论。
 ```
 
-**涉及组件：** `docking-project-manager`、`docking-simulation-run`、`docking-complex-analysis`、`docking-visualization`。
+**涉及组件：** `docking-project-manager`、`receptor-preparation`、`docking-simulation-run`、`docking-complex-analysis`、`docking-visualization`。
 
 更多示例（包括完整的 GROMACS 运行）见 [`plugins/xorbit/README_CN.md`](plugins/xorbit/README_CN.md)。
 
@@ -126,6 +126,7 @@ codex plugin add xorbit@<marketplace-alias>
 | ---------------------------------- | ------------------------------------------------ |
 | `molecular-modeling-environment` | 环境审计、onboarding、规划、bootstrap 与验证     |
 | `docking-project-manager`        | 持久化 docking brief、决策、路由与最终报告       |
+| `receptor-preparation`           | 受体的链、水、辅因子与质子化决策，全部留痕        |
 | `docking-simulation-run`         | GNINA 优先或 Vina 回退的蛋白–配体对接           |
 | `docking-complex-analysis`       | 确定性的蛋白–配体或蛋白–蛋白接触几何分析       |
 | `docking-visualization`          | ChimeraX 优先或 PyMOL 回退的离线 3D 场景         |

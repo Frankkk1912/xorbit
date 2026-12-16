@@ -5,6 +5,77 @@ AI4S Workbench up to v0.1.0 and is XORBIT from then on.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+The two limitations v0.2.0 listed and did not fix: the receptor was prepared
+outside the audit chain, and neither docking nor MD said anything about
+reproducibility.
+
+### The receptor enters the audit chain
+
+- New skill `receptor-preparation`. `inventory` reports what is actually in a
+  PDB file — every chain, every heteroatom group split into waters, ions,
+  crystallization additives and the rest, chain breaks measured from the Ca
+  positions, residues and atoms missing according to `REMARK 465`/`470`,
+  alternate locations, insertion codes, partial occupancy — and ends with the
+  decisions a person has to make. `plan` records the answers in a hashed plan
+  and refuses to plan around missing residues, missing atoms or chain breaks
+  unless `--accept-defects-rationale` says in words why they do not matter.
+  `execute` filters the structure, protonates it with the receipt-bound
+  Open Babel and writes the docking receptor, recording every removal, every
+  command and every output hash. `verify` re-hashes them.
+- It repairs nothing, and says so: missing residues and side chains are
+  reported and accepted, never modelled; the pH model does not flip
+  histidines or assign metal coordination.
+- `dock run --receptor-preparation` binds a run to that receipt and refuses a
+  receptor whose hash does not match it. Without the flag the manifest carries
+  a warning that the receptor's preparation is outside the audit chain.
+- `handoff create` carries the preparation decisions, their warnings and the
+  docking reproducibility verdict into the MD plan, so a limitation recorded
+  upstream is not lost at the step that acts on it.
+
+### Replicates and convergence
+
+- `dock run --replicates N` repeats the search with seeds `--seed`,
+  `--seed+1`, ..., each in its own `replicate_NN/` folder, and records the
+  score spread, the heavy-atom RMSD of each top pose to the primary one, and a
+  verdict counting the replicates that landed within 2 A of it. Disagreeing
+  poses and a score spread over 1 kcal/mol each raise a warning; a single seed
+  raises the warning that the run is not evidence of a reproducible pose. The
+  RMSD is in file order and not symmetry corrected, which the manifest states
+  beside the number.
+- New `md-analyze convergence`. It runs no GROMACS: it reads the time series a
+  `basic` analysis recorded, verifies each against its hash, and reports the
+  least-squares drift in units of the series' own standard deviation, five
+  block averages against the scatter inside a block, the integrated
+  autocorrelation time and the effective sample count it leaves, and the two
+  halves of the window compared on those effective counts. With
+  `--fel-manifest` it adds the cosine content of PC1 (Hess, Phys. Rev. E 65,
+  031910), which says whether a free-energy landscape is drawn on a
+  conformational change or on free diffusion. Repeat `--analysis-manifest` per
+  replicate and it compares the runs with each other.
+- The verdicts are `no_drift_detected`, `undersampled` and `not_converged`.
+  Nothing is ever called converged: no measurement on one window can show that
+  the states nobody sampled do not exist.
+- `md-plot convergence` draws it — the window, the block means, the fitted
+  drift and the cosine content — hashing both the report and every series
+  behind it.
+- `md-run plan-grompp` refuses an MDP that generates velocities with
+  `gen_seed = -1` or no seed at all: a clock-derived seed cannot be repeated
+  and records nothing about what made a replicate different. An unrecorded
+  `ld_seed` under a stochastic thermostat or integrator is a warning, because
+  GROMACS cannot reproduce a run bit-for-bit across thread counts anyway. The
+  NVT template now carries explicit seeds.
+- `md-run plan-stage --replicate N` labels a stage with the replicate it
+  belongs to, and the label is carried into the grompp plan.
+
+### Also
+
+- The CPU image smoke test now prepares the receptor through the new skill and
+  docks it with two seeds, checking the receipt binding and the reproducibility
+  block.
+- 16 contract tests and 255 Python tests (62 new).
+
 ## [0.2.0] - 2026-12-15
 
 First release under the name XORBIT. Everything below the "Analysis, figures

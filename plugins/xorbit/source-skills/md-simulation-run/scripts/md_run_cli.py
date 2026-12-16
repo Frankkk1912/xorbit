@@ -64,7 +64,7 @@ def plan_hash(plan: dict) -> str:
 
 
 def build_stage_plan(
-    stage: str, deffnm: str, profile: str, threads: int, resume: bool
+    stage: str, deffnm: str, profile: str, threads: int, resume: bool, replicate: int = 1
 ) -> dict:
     if stage not in STAGE_ORDER:
         raise MDError("Unsupported MD stage.")
@@ -74,6 +74,8 @@ def build_stage_plan(
         raise MDError("--deffnm must be a safe GROMACS output prefix.")
     if threads <= 0:
         raise MDError("--threads must be positive.")
+    if replicate < 1:
+        raise MDError("--replicate must be at least 1.")
     command = ["gmx", "mdrun", "-deffnm", deffnm, "-ntmpi", "1", "-ntomp", str(threads)]
     if profile in GPU_ACCELERATED_PROFILES:
         command.extend(["-nb", "gpu"])
@@ -99,6 +101,7 @@ def build_stage_plan(
         "stage": stage,
         "profile": profile,
         "deffnm": deffnm,
+        "replicate": replicate,
         "resume": resume,
         "command": command,
         "expected_artifacts": expected_artifacts,
@@ -343,6 +346,83 @@ def mdp_has_position_restraints(path: Path) -> bool:
     return False
 
 
+# Thermostats and barostats that draw from a random stream, so that ld_seed
+# decides the trajectory even when the starting velocities are fixed.
+STOCHASTIC_COUPLING = ("v-rescale", "andersen", "andersen-massive", "c-rescale")
+
+
+def mdp_settings(path: Path) -> dict[str, str]:
+    """Every `key = value` in an MDP, comments stripped, keys normalized.
+
+    GROMACS treats `gen_seed` and `gen-seed` as the same option, so both spell
+    the same key here.
+    """
+    settings: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw_line.split(";", 1)[0].strip()
+        if "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        settings[key.strip().lower().replace("-", "_")] = value.strip()
+    return settings
+
+
+def mdp_randomness(path: Path) -> dict:
+    """What decides this stage's random numbers, and whether it is recorded.
+
+    A replicate is only an independent sample if something distinguishes it,
+    and only reproducible if that something is written down. `gen_seed = -1`
+    tells GROMACS to pick a seed from the clock: the run cannot be repeated and
+    nothing records what made it different from its replicates.
+    """
+    settings = mdp_settings(path)
+    generates = settings.get("gen_vel", "no").lower() == "yes"
+    integrator = settings.get("integrator", "md").lower()
+    coupling = settings.get("tcoupl", "no").lower()
+    stochastic = integrator in ("sd", "bd") or coupling in STOCHASTIC_COUPLING
+
+    def seed(key: str) -> int | None:
+        raw = settings.get(key)
+        if raw is None:
+            return None
+        try:
+            return int(raw.split()[0])
+        except (ValueError, IndexError):
+            return None
+
+    gen_seed, ld_seed = seed("gen_seed"), seed("ld_seed")
+    if generates and (gen_seed is None or gen_seed < 0):
+        raise MDError(
+            f"{path.name} generates starting velocities (gen_vel = yes) with "
+            f"gen_seed = {settings.get('gen_seed', 'unset (GROMACS default -1)')}, so "
+            "GROMACS picks the seed from the clock. Nothing then records what made this "
+            "run different from its replicates, and the run cannot be repeated. Set "
+            "gen_seed to a number you choose, one per replicate."
+        )
+    warnings: list[str] = []
+    if stochastic and (ld_seed is None or ld_seed < 0):
+        warnings.append(
+            f"{path.name} uses a stochastic "
+            + ("integrator" if integrator in ("sd", "bd") else f"{coupling} thermostat")
+            + " with ld_seed unset or -1, so its random stream is not recorded. The "
+            "trajectory cannot be reproduced; set ld_seed if you need it to be. "
+            "(GROMACS cannot reproduce a run bit-for-bit across thread counts or "
+            "GPU layouts in any case, so a fixed ld_seed is necessary, not sufficient.)"
+        )
+    return {
+        "generates_velocities": generates,
+        "gen_seed": gen_seed,
+        "gen_temp": settings.get("gen_temp"),
+        "integrator": integrator,
+        "thermostat": coupling,
+        "stochastic_dynamics": stochastic,
+        "ld_seed": ld_seed,
+        "seeds_recorded": (not generates or (gen_seed is not None and gen_seed >= 0))
+        and (not stochastic or (ld_seed is not None and ld_seed >= 0)),
+        "warnings": warnings,
+    }
+
+
 def predecessor_coordinate(manifest: dict, stage: str) -> tuple[Path, str]:
     predecessor = STAGE_PREDECESSOR[stage]
     if predecessor is None:
@@ -411,6 +491,7 @@ def build_grompp_plan(args: argparse.Namespace) -> dict:
         index_path = require_file(args.index, "index input")
         index_rel = work_relative(index_path, work, "index input")
         index = file_reference(index_path)
+    randomness = mdp_randomness(mdp)
     if args.maxwarn < 0 or args.maxwarn > 2:
         raise MDError("--maxwarn must be between 0 and 2.")
     if args.maxwarn and not args.warning_rationale:
@@ -463,6 +544,9 @@ def build_grompp_plan(args: argparse.Namespace) -> dict:
             "maxwarn": args.maxwarn,
             "warning_rationale": args.warning_rationale,
         },
+        "replicate": stage_plan.get("replicate", 1),
+        "randomness": randomness,
+        "warnings": randomness["warnings"],
         "output": {
             "path": str((work / f"{stage_plan['deffnm']}.tpr").resolve()),
             "deffnm": stage_plan["deffnm"],
@@ -935,6 +1019,13 @@ def main() -> None:
     p = sub.add_parser("plan-stage")
     p.add_argument("--stage", choices=STAGE_ORDER, required=True)
     p.add_argument("--deffnm", required=True)
+    p.add_argument(
+        "--replicate",
+        type=int,
+        default=1,
+        help="which replicate of this system this stage belongs to; recorded in the plan "
+        "so analysis can tell the runs apart (default: 1)",
+    )
     p.add_argument("--profile", choices=ALL_PROFILES, required=True)
     p.add_argument("--threads", type=int, required=True)
     p.add_argument("--resume", action="store_true")
@@ -992,7 +1083,12 @@ def main() -> None:
             path = args.output
         elif args.command_name == "plan-stage":
             data = build_stage_plan(
-                args.stage, args.deffnm, args.profile, args.threads, args.resume
+                args.stage,
+                args.deffnm,
+                args.profile,
+                args.threads,
+                args.resume,
+                args.replicate,
             )
             write(args.output, data)
             path = args.output

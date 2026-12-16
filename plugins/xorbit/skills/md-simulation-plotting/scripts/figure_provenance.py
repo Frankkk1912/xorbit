@@ -33,7 +33,12 @@ from typing import Any
 RULE = "xorbit-fp-1"
 METADATA_KEY = "xorbit-data-sha256"
 PROVENANCE_KEY = "xorbit-provenance"
-ANALYSIS_MANIFESTS = ("analysis_manifest.json", "analysis_fel_manifest.json", "analysis_network_manifest.json")
+ANALYSIS_MANIFESTS = (
+    "analysis_manifest.json",
+    "analysis_fel_manifest.json",
+    "analysis_network_manifest.json",
+    "analysis_convergence_manifest.json",
+)
 
 
 class ProvenanceError(ValueError):

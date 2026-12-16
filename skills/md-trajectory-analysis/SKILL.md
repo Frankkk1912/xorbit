@@ -94,7 +94,43 @@ uv run .../md_analyze_cli.py advanced-mmpbsa \
 Writes a starting `mmpbsa.in` and prints the command to run. It does not run
 `gmx_MMPBSA`, produce a binding free energy, or write a receipt.
 
-## 3. Checking a manifest later
+## 3. Is the window worth averaging?
+
+```bash
+uv run .../md_analyze_cli.py convergence \
+  --analysis-manifest run1/analysis_manifest.json \
+  --analysis-manifest run2/analysis_manifest.json \
+  --fel-manifest fel_out/analysis_fel_manifest.json \
+  --equilibration-ns 10 --outdir convergence_out
+```
+
+Runs no GROMACS. It reads the time series a `basic` analysis already produced,
+verifies each one against the hash in its manifest, and for every series
+reports over the post-equilibration window:
+
+- the least-squares **drift**, as a slope and as a fraction of the series' own
+  standard deviation,
+- **block averages** in five blocks, and how far the block means move compared
+  to the scatter inside a block,
+- the integrated autocorrelation time and the **effective sample count** it
+  leaves (a 200 ns run is not 20,000 independent samples),
+- the **two halves** of the window compared using those effective counts,
+- with `--fel-manifest`, the **cosine content** of PC1 (Hess, Phys. Rev. E 65,
+  031910): near 1 means the principal component is free diffusion, so a
+  free-energy landscape drawn on it shows a random walk.
+
+Repeat `--analysis-manifest` once per replicate and it also compares the runs
+with each other: a set of trajectories that each look settled but disagree with
+one another is the signature of sampling different parts of the space.
+
+The verdicts are `no_drift_detected`, `undersampled` and `not_converged`. The
+first is deliberately not called "converged": no measurement on one window can
+show that the states nobody sampled do not exist. Outputs are
+`convergence_report.json`, a readable `convergence_summary.md`, and a manifest
+`verify` accepts. `md-plot convergence --report convergence_report.json` draws
+it.
+
+## 4. Checking a manifest later
 
 ```bash
 uv run .../md_analyze_cli.py verify --manifest analysis_out/analysis_manifest.json

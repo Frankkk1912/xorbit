@@ -4,7 +4,7 @@
 
 > 把脆弱繁琐的对接到 MD 工具链，变成一句话即可启动、全程可审计的科研工作流。
 
-[![许可证：MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](../../LICENSE) [![版本：v0.2.0](https://img.shields.io/badge/Version-v0.2.0-2563EB.svg)](https://github.com/Frankkk1912/xorbit) [![平台：WSL2](https://img.shields.io/badge/Platform-WSL2-0F766E.svg)](https://github.com/Frankkk1912/xorbit)
+[![许可证：MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](../../LICENSE) [![版本：v0.3.0](https://img.shields.io/badge/Version-v0.3.0-2563EB.svg)](https://github.com/Frankkk1912/xorbit) [![平台：WSL2](https://img.shields.io/badge/Platform-WSL2-0F766E.svg)](https://github.com/Frankkk1912/xorbit)
 
 ## 概览（Overview）
 
@@ -18,6 +18,7 @@ XORBIT（eXaminable Orchestration of Receptor Binding, Interactions & Trajectori
 flowchart TD
     ENV["molecular-modeling-environment"]
     DPM["docking-project-manager"]
+    RP["receptor-preparation"]
     DSR["docking-simulation-run"]
     DCA["docking-complex-analysis"]
     DV["docking-visualization"]
@@ -28,7 +29,7 @@ flowchart TD
     MSP["md-simulation-plotting"]
 
     ENV --> DPM
-    DPM --> DSR --> DCA --> DV --> D2M
+    DPM --> RP --> DSR --> DCA --> DV --> D2M
     ENV --> MPM
     MPM --> MSR --> MTA --> MSP
     D2M --> MSR
@@ -202,7 +203,7 @@ claude
 为受体 [receptor.pdb] 和配体 [ligand.sdf] 创建可审计的 docking 项目。验证 ready 环境收据，要求我确认质子化、配体电荷、结合位点中心与 box size；GNINA GPU 能力通过验证时运行 GNINA，否则明确记录 Vina 回退。排序并导出单个 pose，分析接触信息，准备以 ChimeraX 为先的可视化，而且不要把 docking score 转述为结合能结论。
 ```
 
-**预期行为：** Agent 保存项目 brief、决策、规范化 pose、引擎特异评分、manifest、确定性接触文件与可编辑渲染工件。**涉及技能：** `docking-project-manager`、`docking-simulation-run`、`docking-complex-analysis`、`docking-visualization`。
+**预期行为：** Agent 保存项目 brief、决策、规范化 pose、引擎特异评分、manifest、确定性接触文件与可编辑渲染工件。**涉及技能：** `docking-project-manager`、`receptor-preparation`、`docking-simulation-run`、`docking-complex-analysis`、`docking-visualization`。
 
 ### 在配体 MD 开始前验证选定 docking pose
 
@@ -229,7 +230,8 @@ claude
 | --- | --- | --- |
 | `molecular-modeling-environment` | 审计、规划、bootstrap 并验证 WSL2/Linux GPU、Linux SSH 与 CPU 回退 profile 的环境证据。 | 首次 onboarding、环境诊断、依赖检查，或执行对接/MD 之前。 |
 | `docking-project-manager` | 维护可审计的 docking brief、决策日志、工作流路由与最终报告。 | 启动 docking 项目、记录参数决策或综合最终结果时。 |
-| `docking-simulation-run` | 准备并运行 GNINA 优先、Vina 回退的蛋白–配体对接，生成规范化 pose、评分和 manifest。 | 执行已审阅的蛋白–小分子 docking 模拟时。 |
+| `receptor-preparation` | 清点原始结构，记录保留了哪些链、水和辅因子、在什么 pH 下加氢，并写出 docking 步骤会按哈希绑定的收据。 | 受体来自 PDB 条目而非已准备好的文件时，在 docking 之前。 |
+| `docking-simulation-run` | 准备并运行 GNINA 优先、Vina 回退的蛋白–配体对接，生成规范化 pose、评分和 manifest；`--replicates` 用其他随机种子重复搜索并报告一致性。 | 执行已审阅的蛋白–小分子 docking 模拟时。 |
 | `docking-complex-analysis` | 为蛋白–配体或蛋白–蛋白复合物生成确定性的 JSON/CSV 几何与接触分析。 | 已有复合物需要在可视化或报告前提取接触、氢键候选或结合口袋残基时。 |
 | `docking-visualization` | 从 PDB 或分析输出生成 ChimeraX 优先、PyMOL 回退的离线渲染脚本与 3D 图。 | 将复合物或相互作用分析转成可编辑科研可视化时。 |
 | `ligand-parameterization` | 规划并运行配体力场参数化，写出兼容 handoff 的 `ligand_parameters.json`。 | 小分子配体需要用于 MD 的拓扑与坐标证据时。 |

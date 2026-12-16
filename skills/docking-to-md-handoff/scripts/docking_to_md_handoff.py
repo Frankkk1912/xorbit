@@ -226,6 +226,26 @@ def alignment_admission(pose_path: Path, ligand_gro_path: Path) -> dict[str, Any
     }
 
 
+def carried_warnings(manifest: dict[str, Any]) -> list[str]:
+    """Carry the docking run's own caveats into the MD plan.
+
+    A limitation recorded only upstream is a limitation nobody reads.
+    """
+    carried: list[str] = []
+    preparation = manifest.get("receptor_preparation")
+    if not isinstance(preparation, dict):
+        carried.append(
+            "The docked receptor has no preparation receipt, so its protonation, chains, "
+            "waters and cofactors are outside the audit chain."
+        )
+    else:
+        carried.extend(str(w) for w in preparation.get("warnings") or [])
+    agreement = manifest.get("reproducibility")
+    if isinstance(agreement, dict) and isinstance(agreement.get("verdict"), str):
+        carried.append(f"Docking reproducibility: {agreement['verdict']}")
+    return carried
+
+
 def create(args: argparse.Namespace) -> dict[str, Any]:
     manifest_path = Path(args.docking_manifest).expanduser().resolve()
     poses_path = Path(args.ranked_poses).expanduser().resolve()
@@ -313,6 +333,10 @@ def create(args: argparse.Namespace) -> dict[str, Any]:
             "coordinates": pose_ref,
         },
         "receptor": receptor,
+        # Carried forward so the MD side can see which chains, waters, cofactors
+        # and protonation the docked receptor actually had.
+        "receptor_preparation": manifest.get("receptor_preparation"),
+        "docking_reproducibility": manifest.get("reproducibility"),
         "environment_receipt": environment,
         "ligand": ligand,
         "source": {
@@ -335,7 +359,8 @@ def create(args: argparse.Namespace) -> dict[str, Any]:
                 if ligand["applicable"]
                 else "force-field family not applicable",
             ],
-            "unresolved_warnings": args.warning or [],
+            "unresolved_warnings": (args.warning or [])
+            + carried_warnings(manifest),
         },
         "scientific_interpretation": {
             "docking_score": "A docking-engine ranking output, not experimental affinity or binding free energy.",
