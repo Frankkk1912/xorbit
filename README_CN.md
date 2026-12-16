@@ -18,10 +18,12 @@ XORBIT 是一套面向 Codex CLI 与 Claude Code 的插件和可复用 Agent Ski
 ## 功能特性（Features）
 
 - 审计 Windows 11、名称严格为 `Ubuntu-22.04` 的 WSL2 发行版、原生 ext4 路径、锁定 Python、科学 CLI、Docker 与 NVIDIA GPU 证据，绝不静默提权。
-- 运行以 GNINA 为先、明确回退到 AutoDock Vina 的对接，保留规范化 pose、引擎特异评分、manifest 和报告。
+- 先把受体准备成一次有记录的决策：清点原始结构，定下保留哪些链、水和辅因子、在什么 pH 下加氢，结构缺陷必须书面接受或直接拒绝，最后留下一张 docking 步骤会按哈希绑定的收据。
+- 运行以 GNINA 为先、明确回退到 AutoDock Vina 的对接，保留规范化 pose、引擎特异评分、manifest 和报告；还可以用记录在案的多个随机种子重复搜索并报告重复之间的一致性，而不是把一次随机搜索当作答案。
 - 分析蛋白–配体或蛋白–蛋白接触，并生成 ChimeraX 优先、PyMOL 回退的可编辑场景。
 - 完成配体参数化，将受保护输入绑定到 `md_handoff.json`；拓扑、力场或哈希不匹配时立即 fail closed。
-- 分阶段运行 GROMACS 能量最小化、NVT、NPT 与 production，再测量 RMSD、RMSF、Rg、SASA、DSSP、配体稳定性、PCA 或 DCCM；每次分析都会写出 analysis manifest，记录轨迹哈希、执行过的每条命令，以及每个输出文件的哈希。
+- 从记录在案的随机种子出发，分阶段运行 GROMACS 能量最小化、NVT、NPT 与 production，再测量 RMSD、RMSF、Rg、SASA、DSSP、配体稳定性、PCA 或 DCCM；每次分析都会写出 analysis manifest，记录轨迹哈希、执行过的每条命令，以及每个输出文件的哈希。
+- 说清楚采样到底支持什么结论：漂移、分块均值、每个平均值背后的有效样本数、第一主成分的余弦含量，以及独立重复之间是否一致。最强的结论也只是“在这个窗口内未检出漂移”，绝不会说“已收敛”。
 - 由该分析出图时，指纹写进图片文件本身，旁边再放一份 figure manifest，用 `md-plot verify` 即可确认图与数据是否仍然一致。
 
 <!-- Screenshot: 使用 ChimeraX 或 PyMOL 渲染对接复合物的 3D 图。 -->
@@ -127,15 +129,15 @@ codex plugin add xorbit@<marketplace-alias>
 | `molecular-modeling-environment` | 环境审计、onboarding、规划、bootstrap 与验证     |
 | `docking-project-manager`        | 持久化 docking brief、决策、路由与最终报告       |
 | `receptor-preparation`           | 受体的链、水、辅因子与质子化决策，全部留痕        |
-| `docking-simulation-run`         | GNINA 优先或 Vina 回退的蛋白–配体对接           |
+| `docking-simulation-run`         | GNINA 优先或 Vina 回退的对接，可多种子重复      |
 | `docking-complex-analysis`       | 确定性的蛋白–配体或蛋白–蛋白接触几何分析       |
 | `docking-visualization`          | ChimeraX 优先或 PyMOL 回退的离线 3D 场景         |
 | `ligand-parameterization`        | 可审计的小分子参数化与 `ligand_parameters.json` |
 | `docking-to-md-handoff`          | 以哈希绑定选定 pose，完成配体 MD 准入            |
 | `md-project-manager`             | 模拟前 brief 与基于证据的最终报告                |
 | `md-simulation-run`              | 分阶段 GROMACS 准备、执行与恢复                  |
-| `md-trajectory-analysis`         | 基础 QC 与由假说驱动的高级轨迹分析               |
-| `md-simulation-plotting`         | 发表级 QC、FEL、DCCM/network 与几何分析图        |
+| `md-trajectory-analysis`         | 基础 QC、高级分析，以及收敛性与重复间一致性      |
+| `md-simulation-plotting`         | 发表级 QC、FEL、DCCM/network、几何与收敛性图     |
 
 插件本身不注册 MCP server。Docker 镜像内置了一个可选的 MCP server（`xorbit mcp`），见 [Docker 运行环境](plugins/xorbit/README_CN.md#docker-运行环境实验性)。
 

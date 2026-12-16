@@ -12,7 +12,7 @@ XORBIT（eXaminable Orchestration of Receptor Binding, Interactions & Trajectori
 
 工作台专门处理分子建模中最容易出错、最难复现的环节。它以非破坏性方式完成 onboarding，遇到不满足的条件便 fail closed，绝不静默提权或修改宿主机。科学计算必须在 WSL2 Ubuntu-22.04 的原生 ext4 文件系统中运行，禁止置于 `/mnt/*`；manifest、哈希与准入凭证（handoff receipt）则为每次流程转换保留可审计证据。
 
-环境验证通过后优先使用 GNINA/GPU 对接，并明确记录 AutoDock Vina 回退；选定的 docking pose 与配体参数通过 SHA256 绑定到 docking-to-MD 准入凭证；分段 GROMACS 运行会在继续或断点恢复前验证上一阶段。你因此可以少写胶水代码、少承担隐含假设，从一句 prompt 清晰走到可追溯的科研产出。
+受体先经过一次有记录的准备，并以 SHA256 绑定到对接运行；环境验证通过后优先使用 GNINA/GPU 对接，并明确记录 AutoDock Vina 回退，搜索还可以用记录在案的多个种子重复；选定的 docking pose 与配体参数通过 SHA256 绑定到 docking-to-MD 准入凭证；分段 GROMACS 运行会在继续或断点恢复前验证上一阶段；分析只报告采样支持得住的结论，不会断言已经收敛。你因此可以少写胶水代码、少承担隐含假设，从一句 prompt 清晰走到可追溯的科研产出。
 
 ```mermaid
 flowchart TD
@@ -43,15 +43,17 @@ flowchart TD
 ## 功能（Features）
 
 - **放心完成环境引导。** 审计 Windows 11、WSL2 Ubuntu-22.04、GPU、Docker、运行时与科学 CLI，不静默提权，也不破坏性修改宿主机。
-- **可复现地运行对接。** 优先使用通过验证的 GNINA/GPU，明确回退到 AutoDock Vina，并保留规范化 pose、引擎特异评分、manifest 与回退原因。
+- **把受体准备记录在案。** 清点原始结构，定下保留哪些链、水和辅因子、在什么 pH 下加氢，结构缺陷必须书面接受或直接拒绝，结果以 SHA256 绑定到对接运行。
+- **可复现地运行对接。** 优先使用通过验证的 GNINA/GPU，明确回退到 AutoDock Vina，并保留规范化 pose、引擎特异评分、manifest 与回退原因；还可以用记录在案的多个种子重复搜索，并报告重复之间的一致程度。
 - **确定性分析与渲染。** 以纯 Python 提取蛋白–配体或蛋白–蛋白几何与接触信息，再生成 ChimeraX 优先、PyMOL 回退的可编辑离线场景。
 - **严格把关 docking-to-MD 转换。** 将选定 pose、配体参数、力场兼容性与受保护输入绑定到 SHA256 支持的 `md_handoff.json` 准入凭证。
 - **完成小分子参数化。** 规划并运行 GAFF2/acpype 路径，生成可审计、可用于 MD 准入的 `ligand_parameters.json`。
 - **分段运行 GROMACS MD。** 依次准备并执行能量最小化、NVT、NPT 与 production，验证前序阶段、记录进度并支持基于 checkpoint 的断点续跑。
 - **让模拟与分析解耦。** 自动完成 RMSD/RMSF/Rg/SASA/DSSP 质量控制，再按真实科研假说添加高级分析。
+- **说清楚采样支持什么。** 报告漂移、分块均值、每个平均值背后的有效样本数、PC1 的余弦含量，以及独立重复之间是否一致；最多说到“在这个窗口内未检出漂移”，不会宣称已经收敛。
 - **生成发表级图件。** 将 `.xvg`、`.xpm` 与 `.csv` 分析输出转化为可追溯的 QC、FEL、DCCM/network 与几何分析多图组合。
 - **以 PI 模式保存项目记忆。** 使用 `docking-project-manager` 与 `md-project-manager` 跨越长周期项目，持续保留 brief、决策和基于证据的最终报告。
-- **强制执行运行契约。** 在发布前验证锁定的 Python 执行、Linux home 路径、工具来源、不可变容器证据、manifest 以及全部 12 个技能。
+- **强制执行运行契约。** 在发布前验证锁定的 Python 执行、Linux home 路径、工具来源、不可变容器证据、manifest 以及全部 13 个技能。
 
 ## 快速开始（Quick Start）
 
@@ -238,8 +240,8 @@ claude
 | `docking-to-md-handoff` | 对照配体拓扑证据验证选定 pose，并创建哈希绑定的 `md_handoff.json`。 | 完成 pose 选择与参数化之后、含配体 MD 准入之前。 |
 | `md-project-manager` | 以项目 PI 身份保存 pre-simulation brief 与基于证据的最终模拟报告。 | 新 MD 项目开始前，以及模拟、分析和绘图完成后。 |
 | `md-simulation-run` | 构建并运行分段 GROMACS EM/NVT/NPT/production 工作流，支持验证与恢复。 | 准备、运行、恢复或检查 GROMACS 模拟进度时。 |
-| `md-trajectory-analysis` | 将自动 QC 与按需、由假说驱动的高级轨迹分析解耦。 | 已有 `.xtc` 与 `.tpr` 输出，或已定义具体高级问题时。 |
-| `md-simulation-plotting` | 从分析数据创建发表级 QC、FEL、DCCM/network 与几何分析多图组合。 | 轨迹分析已生成 `.xvg`、`.xpm` 或 `.csv` 输入后。 |
+| `md-trajectory-analysis` | 将自动 QC 与按需、由假说驱动的高级轨迹分析解耦，并报告漂移、分块均值、有效样本数、PC1 余弦含量与重复间一致性。 | 已有 `.xtc` 与 `.tpr` 输出、已定义具体高级问题，或准备引用轨迹里任何平均值之前。 |
+| `md-simulation-plotting` | 从分析数据创建发表级 QC、FEL、DCCM/network、几何与收敛性多图组合。 | 轨迹分析已生成 `.xvg`、`.xpm`、`.csv` 或收敛性报告后。 |
 | `molecular-geometry-common` | 为分析和可视化提供共享的纯 Python PDB 解析与几何原语。 | 内部共享库；不是面向终端用户的独立工作流。 |
 
 ## 路线图（Roadmap）
@@ -248,11 +250,12 @@ claude
 
 - [x] 发布 v0.1.0，作为首个 WSL2-first 公测版。
 - [x] 完成 v0.2.0 技术验收：Windows 11 onboarding 预检、fail-closed WSL 初始化、Codex/Claude 技能发现、哈希绑定 selected-pose 导出与 docking-to-MD 校验，以及 RTX 3080 GPU MD 执行。
+- [x] 发布 v0.3.0：受体预处理进入审计链、对接重复实验，以及一份说明采样支持与不支持什么的 MD 收敛性报告。
 
 ### 计划中（Planned）
 
 - [ ] 评估引入 PLIP；当前相互作用工作流刻意采用确定性的纯 Python 几何计算。
-- [ ] 补充长时 MD 收敛指导；当前 100 ps 验收运行仅为 smoke test。
+- [ ] 为 v0.3.0 的收敛性报告补上长时 MD 指导；当前 100 ps 验收运行仅为 smoke test，而报告只能指出某个窗口采样不足，说不出这条轨迹本应跑多长。
 - [ ] 持续明确不支持边界：Windows 原生科学计算，以及多 GPU/HPC SLURM 调度。
 
 ## 项目结构（Project Structure）

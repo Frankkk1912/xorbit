@@ -18,10 +18,12 @@ Safety boundaries are explicit. Onboarding fails closed, makes no silent privile
 ## Features
 
 - Audit Windows 11, the exact `Ubuntu-22.04` WSL2 distribution, native ext4 paths, locked Python, scientific CLIs, Docker, and NVIDIA GPU evidence without silent elevation.
-- Run GNINA-preferred or explicit AutoDock Vina fallback docking with normalized poses, engine-specific scores, manifests, and reports.
+- Prepare the receptor through a recorded decision: inventory the raw structure, choose which chains, waters and cofactors it keeps and at what pH it is protonated, accept or refuse its structural defects in writing, and leave a receipt the docking step binds to by hash.
+- Run GNINA-preferred or explicit AutoDock Vina fallback docking with normalized poses, engine-specific scores, manifests, and reports; repeat the search under recorded seeds and report how far the replicates agree, rather than presenting one stochastic search as the answer.
 - Analyze protein–ligand or protein–protein contacts and generate editable ChimeraX-first or PyMOL-fallback scenes.
 - Parameterize ligands, bind protected inputs into `md_handoff.json`, and fail closed when topology, force-field, or hashes do not match.
-- Run staged GROMACS energy minimization, NVT, NPT, and production; then measure RMSD, RMSF, Rg, SASA, DSSP, ligand stability, PCA or DCCM, each run leaving an analysis manifest with the trajectory's hash, every command, and the hash of every file it produced.
+- Run staged GROMACS energy minimization, NVT, NPT, and production from recorded seeds; then measure RMSD, RMSF, Rg, SASA, DSSP, ligand stability, PCA or DCCM, each run leaving an analysis manifest with the trajectory's hash, every command, and the hash of every file it produced.
+- Say what the sampling supports: drift, block averages, the effective sample count behind each mean, the cosine content of the first principal component, and whether independent replicates agree. The strongest verdict is "no drift detected in this window", never "converged".
 - Draw the figures from that analysis with a fingerprint of the data inside each file and a figure manifest beside it, so `md-plot verify` can tell whether a figure still matches the data it was drawn from.
 
 <!-- Screenshot: ChimeraX or PyMOL 3D render of a docked complex. -->
@@ -127,15 +129,15 @@ The plugin bundles these skills; matching public-safe sources also live under [`
 | `molecular-modeling-environment` | Environment audit, onboarding, planning, bootstrap, and verification    |
 | `docking-project-manager`        | Persistent docking briefs, decisions, routing, and final reports        |
 | `receptor-preparation`           | Recorded chain, water, cofactor and protonation decisions for the receptor |
-| `docking-simulation-run`         | GNINA-preferred or Vina-fallback protein–ligand docking                |
+| `docking-simulation-run`         | GNINA-preferred or Vina-fallback docking, with replicate seeds          |
 | `docking-complex-analysis`       | Deterministic protein–ligand or protein–protein contact geometry      |
 | `docking-visualization`          | ChimeraX-first or PyMOL-fallback offline 3D scenes                      |
 | `ligand-parameterization`        | Auditable small-molecule parameterization and `ligand_parameters.json` |
 | `docking-to-md-handoff`          | Hash-bound selected-pose admission to ligand MD                         |
 | `md-project-manager`             | Pre-simulation brief and final evidence-based report                    |
 | `md-simulation-run`              | Staged GROMACS preparation, execution, and resumption                   |
-| `md-trajectory-analysis`         | Basic QC and hypothesis-driven advanced trajectory analysis             |
-| `md-simulation-plotting`         | Publication-grade QC, FEL, DCCM/network, and geometry plots             |
+| `md-trajectory-analysis`         | Basic QC, advanced analysis, and convergence and replicate agreement    |
+| `md-simulation-plotting`         | Publication-grade QC, FEL, DCCM/network, geometry and convergence plots |
 
 The plugin itself does not register an MCP server. The Docker images ship an optional one (`xorbit mcp`); see [Docker runtime](plugins/xorbit/README.md#docker-runtime-experimental).
 
