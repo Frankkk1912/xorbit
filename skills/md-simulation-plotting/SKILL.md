@@ -71,7 +71,24 @@ uv run .../md_plot_cli.py advanced-rdf --sys1-rdf rdf.xvg --target-name "Water" 
   plotted in nanoseconds correctly, and short runs are not forced through a
   fixed smoothing window.
 
-## 3. Formats, fingerprint and verification
+## 3. The convergence figure
+
+```bash
+uv run .../md_plot_cli.py convergence \
+    --report convergence_out/convergence_report.json --output convergence
+```
+
+One panel per series the report judged, each showing the three things the
+verdict rests on: the window averaged (the discarded equilibration is shaded),
+the block means as a step line, and the fitted drift as a dotted line. The
+note on the right carries the effective sample count and the verdict, in red
+when the series is still changing. When the report measured the cosine content
+of the principal components, a last panel shows it against the 0.5 limit.
+
+The figure hashes both the report and every series file behind it, so `verify`
+notices a data file edited after the figure was drawn.
+
+## 4. Formats, fingerprint and verification
 
 - `--formats` takes any of `pdf,svg,png,tiff`. The default is `pdf,svg,png`;
   the 600 dpi TIFF some journals ask for is written only when requested,

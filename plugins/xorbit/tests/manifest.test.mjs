@@ -48,7 +48,10 @@ test("package.json is the release version source and matches plugin metadata", (
 	}
 	assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
 	assert.equal(pkg.version, meta.version);
-	assert.equal(pkg.version, "0.2.0");
+	assert.equal(pkg.version, "0.3.0");
+	// The release workflow refuses a tag that disagrees with either file, so a
+	// bump that touches only one of them should fail here rather than there.
+	assert.equal(pkg.version, readJson(resolve(root, "../../release-meta.json")).version);
 });
 
 test("codex and claude manifests are generated and synchronized", () => {

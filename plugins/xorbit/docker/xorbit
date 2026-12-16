@@ -7,6 +7,7 @@ SKILLS="${XORBIT_SKILLS_DIR:-/opt/xorbit/plugin/skills}"
 declare -A SCRIPTS=(
 	[environment]="molecular-modeling-environment/scripts/molecular_modeling_environment.py"
 	[docking-project]="docking-project-manager/scripts/docking_project.py"
+	[receptor-prep]="receptor-preparation/scripts/receptor_preparation.py"
 	[dock]="docking-simulation-run/scripts/docking_run.py"
 	[complex-analysis]="docking-complex-analysis/scripts/analyze_docking_complex.py"
 	[visualize]="docking-visualization/scripts/generate_visualization_scene.py"
@@ -35,6 +36,7 @@ Usage: xorbit <command> [arguments...]
 Commands (each forwards its arguments to one packaged skill script):
   environment       audit, verify, onboard, plan, bootstrap
   docking-project   init, decision, report
+  receptor-prep     inventory, plan, execute, verify
   dock              run
   complex-analysis  pli, ppi
   visualize         template, infer, generate
@@ -44,8 +46,9 @@ Commands (each forwards its arguments to one packaged skill script):
   pose-align        place the parameterized ligand on the selected docking pose
   md-assemble       plan, assemble, verify (topology, box, solvent, ions, em.tpr)
   md-run            plan-duration, plan-stage, prepare, plan-grompp, grompp, run, ...
-  md-analyze        basic, advanced-fel, advanced-network, advanced-mmpbsa, verify
-  md-plot           basic, advanced-fel, advanced-network, advanced-geometry, advanced-rdf, verify
+  md-analyze        basic, advanced-fel, advanced-network, advanced-mmpbsa, convergence, verify
+  md-plot           basic, advanced-fel, advanced-network, advanced-geometry, advanced-rdf,
+                    convergence, verify
 
 Preparation tools (arguments are passed through unchanged):
   obabel            Open Babel: convert formats, add hydrogens, write PDBQT

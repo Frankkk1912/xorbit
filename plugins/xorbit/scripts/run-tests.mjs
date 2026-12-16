@@ -14,6 +14,7 @@ const env = {
 };
 const pythonSuites = [
   'molecular-modeling-environment',
+  'receptor-preparation',
   'docking-to-md-handoff',
   'docking-simulation-run',
   'docking-complex-analysis',

@@ -242,6 +242,35 @@ both or the docking pose is free to drift away before production starts:
 define      = -DPOSRES -DPOSRES_LIG
 ```
 
+### 0d. Seeds, and what makes a replicate a replicate
+
+`gen_seed = -1` tells GROMACS to take the seed from the clock. The run then
+cannot be repeated, and — worse for a replicate set — nothing records what made
+each run different from the others. `plan-grompp` **refuses** an MDP with
+`gen_vel = yes` and a `gen_seed` that is absent or negative, and records the
+seeds it did find under `randomness` in the plan.
+
+A replicate set is the same system, prepared once, run from several recorded
+seeds:
+
+```bash
+for n in 1 2 3; do
+  sed "s/^gen_seed .*/gen_seed = 202$n/; s/^ld_seed .*/ld_seed = 202$n/" nvt.mdp > nvt_$n.mdp
+  uv run .../md_run_cli.py plan-stage --stage nvt --deffnm nvt --replicate $n \
+    --profile container-gpu --threads 8 --output stage_nvt_$n.json
+done
+```
+
+`--replicate` is recorded in the stage plan and carried into the grompp plan,
+so each trajectory says which replicate it is. Analyze them together with
+`md-analyze convergence --analysis-manifest ...` once per run.
+
+A stochastic thermostat (`tcoupl = V-rescale`) or integrator (`sd`) also draws
+from `ld_seed`. An unset `ld_seed` is a warning rather than a refusal, because
+GROMACS cannot reproduce a run bit-for-bit across different thread counts or
+GPU layouts in any case: a fixed `ld_seed` is necessary for reproducibility,
+not sufficient.
+
 ### 1. Energy Minimization (`em.mdp`)
 ```mdp
 ; Energy minimization parameter file
@@ -287,7 +316,8 @@ tau_t       = 0.1          0.1
 ref_t       = 310          310
 gen_vel     = yes
 gen_temp    = 310
-gen_seed    = -1
+gen_seed    = 2026       ; a number you choose, not -1; use a different one per replicate
+ld_seed     = 2026       ; the V-rescale thermostat's random stream
 ```
 
 ### 3. NPT Equilibration (`npt.mdp` - 100 ps)

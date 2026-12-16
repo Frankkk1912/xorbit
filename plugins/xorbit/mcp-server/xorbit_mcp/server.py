@@ -41,6 +41,11 @@ Rules that the commands enforce and that you must not work around:
 - Plans (`plan-*`) are written first and reviewed by the user before the matching execution step.
 - A missing tool or a failed check is a stop, never a reason to change the backend or the scientific parameters.
 - Docking scores are ranking outputs, not binding affinities.
+- The receptor is prepared through `receptor-prep` before docking, and its receipt is passed to `dock run`.
+  Which chains, waters and cofactors were kept, and at what pH it was protonated, are decisions for the user,
+  not defaults for you to assume.
+- One docking seed and one MD trajectory say nothing about reproducibility. Use `dock run --replicates` and
+  report `md-analyze convergence`; never describe a run as converged when the report says no drift was detected.
 - Background jobs stop when this container stops. Tell the user before starting a long MD run.
 """
 

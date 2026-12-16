@@ -42,20 +42,44 @@ print("runtime image:", receipt["report"]["runtime_image"])
 sys.exit(0 if receipt["ready"] is True and receipt["report"]["runtime_image"]["detected"] else 1)
 PY
 
-echo "== tiny $ENGINE docking through the audited runner =="
+echo "== receptor preparation into the audit chain =="
 obabel -:"CC(N)C(=O)NCC(=O)NC(C)C(=O)O" --gen3d -opdb -O receptor.pdb >/dev/null 2>&1
-obabel receptor.pdb -xr -opdbqt -O receptor.pdbqt >/dev/null 2>&1
 obabel -:"CCO" --gen3d -opdbqt -O ligand.pdbqt >/dev/null 2>&1
-center="$(python - <<'PY'
-xyz = [tuple(float(line[c:c + 8]) for c in (30, 38, 46)) for line in open("receptor.pdbqt") if line.startswith(("ATOM", "HETATM"))]
+xorbit receptor-prep inventory --receptor receptor.pdb --output "$OUT/prep/inventory.json" >/dev/null
+chain="$(python - "$OUT/prep/inventory.json" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))["chains"][0]["chain"])
+PY
+)"
+xorbit receptor-prep plan --inventory "$OUT/prep/inventory.json" \
+	--environment-receipt "$OUT/environment/environment_receipt.json" \
+	--keep-chains "$chain" --protonation-ph 7.4 --output "$OUT/prep/plan.json" >/dev/null
+xorbit receptor-prep execute --plan "$OUT/prep/plan.json" \
+	--output-dir "$OUT/prep/prepared" --output "$OUT/prep/receipt.json" >/dev/null
+xorbit receptor-prep verify --receipt "$OUT/prep/receipt.json" >/dev/null
+receptor="$OUT/prep/prepared/receptor.pdbqt"
+
+echo "== tiny $ENGINE docking through the audited runner, two seeds =="
+center="$(python - "$receptor" <<'PY'
+import sys
+xyz = [tuple(float(line[c:c + 8]) for c in (30, 38, 46)) for line in open(sys.argv[1]) if line.startswith(("ATOM", "HETATM"))]
 print(",".join(f"{sum(axis) / len(xyz):.3f}" for axis in zip(*xyz)))
 PY
 )"
 xorbit dock run --backend "$ENGINE" --profile "$PROFILE" \
-	--receptor receptor.pdbqt --ligand ligand.pdbqt \
-	--center "$center" --size 16,16,16 --seed 7 \
+	--receptor "$receptor" --ligand ligand.pdbqt \
+	--receptor-preparation "$OUT/prep/receipt.json" \
+	--center "$center" --size 16,16,16 --seed 7 --replicates 2 \
 	--environment-receipt "$OUT/environment/environment_receipt.json" \
 	--output-dir "$OUT/docking" >/dev/null
+python - "$OUT/docking/docking_manifest.json" <<'PY'
+import json, sys
+manifest = json.load(open(sys.argv[1]))
+agreement = manifest["reproducibility"]
+print("replicates:", agreement["completed"], "of", agreement["replicates"], "| seeds:", agreement["seeds"])
+print("receptor preparation bound:", bool(manifest["receptor_preparation"]))
+sys.exit(0 if agreement["completed"] == 2 and manifest["receptor_preparation"] else 1)
+PY
 python - "$OUT/docking/ranked_poses.json" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))

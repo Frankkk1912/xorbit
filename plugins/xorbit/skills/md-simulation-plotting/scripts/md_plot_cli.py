@@ -199,6 +199,23 @@ def run_rdf(args) -> list[dict]:
     return [finish(args, "rdf", "", fig, parameters, inputs, labels)]
 
 
+def run_convergence(args) -> list[dict]:
+    from plot_convergence import plot_convergence
+
+    report_path = Path(args.report).expanduser().resolve()
+    report = read_json(report_path)
+    if report.get("artifact_type") != "md_convergence_report":
+        raise PlotError(f"{report_path} is not an md_convergence_report; run `md-analyze convergence` first.")
+    inputs = figure_provenance.Inputs()
+    inputs.add("sys1.convergence_report", report_path)
+    # The series the report judged are hashed into the figure too, so the
+    # figure is bound to the same data the verdicts were taken from.
+    for name, series in (report.get("trajectories") or [{}])[0].get("series", {}).items():
+        inputs.add(f"sys1.{name}", series["source"]["path"])
+    fig, parameters = plot_convergence(report, args.sys1_label)
+    return [finish(args, "convergence", "", fig, parameters, inputs, [args.sys1_label])]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -284,6 +301,14 @@ def build_parser() -> argparse.ArgumentParser:
     rdf.add_argument("--sys2-rdf")
     rdf.add_argument("--target-name", default="Target")
     rdf.set_defaults(run=run_rdf)
+
+    convergence = figure_command(
+        "convergence", "Drift, block means and effective sample size behind a convergence verdict."
+    )
+    convergence.add_argument(
+        "--report", required=True, help="convergence_report.json written by `md-analyze convergence`."
+    )
+    convergence.set_defaults(run=run_convergence)
 
     verify = commands.add_parser("verify", help="Check a saved figure against its manifest and data files.")
     verify.add_argument("--figure", help="A PNG, PDF, SVG or TIFF written by this tool.")

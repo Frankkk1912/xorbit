@@ -7,6 +7,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -95,6 +96,35 @@ def receipt_executable(receipt: dict[str, Any], engine: str) -> str:
             f"Environment receipt does not contain a verified absolute executable path for {engine}; rerun environment verify."
         )
     return str(executable.resolve())
+
+
+def receptor_preparation(path: str | None, receptor: Path) -> dict[str, Any] | None:
+    """Bind this run to the receipt that produced the receptor, if there is one.
+
+    The receptor is where most of the silent scientific choices live: which
+    chains, which waters, which cofactors, what protonation. When a
+    `receptor-preparation` receipt is given, the receptor file must be the one
+    it produced, and the manifest records it.
+    """
+    if path is None:
+        return None
+    record = read_json(Path(path))
+    if record.get("artifact_type") != "receptor_preparation_receipt":
+        raise DockingError("--receptor-preparation is not a receptor_preparation_receipt.")
+    prepared = record.get("outputs", {}).get("docking_receptor", {})
+    if not isinstance(prepared, dict) or not isinstance(prepared.get("sha256"), str):
+        raise DockingError("The receptor preparation receipt records no docking receptor hash.")
+    if digest(receptor) != prepared["sha256"]:
+        raise DockingError(
+            "The receptor file is not the one the preparation receipt produced "
+            f"({prepared.get('path')}). Dock into the prepared receptor, or prepare this one."
+        )
+    return {
+        **file_reference(Path(path)),
+        "decisions": record.get("decisions"),
+        "accepted_defects": record.get("decisions", {}).get("accepted_defects") or {},
+        "warnings": record.get("warnings", []),
+    }
 
 
 def parse_vector(value: str, name: str) -> list[float]:
@@ -449,6 +479,7 @@ def run_engine(
     size: list[float],
     outdir: Path,
     search: dict[str, Any],
+    seed: int,
 ) -> dict[str, Any]:
     raw = outdir / f"{engine}_poses.pdbqt"
     log_path = outdir / f"{engine}.log"
@@ -458,7 +489,7 @@ def run_engine(
         Path(args.ligand).resolve(),
         center,
         size,
-        args.seed,
+        seed,
         raw,
         search,
     )
@@ -480,6 +511,7 @@ def run_engine(
     return {
         "engine": engine,
         "status": "completed" if poses else "failed",
+        "seed": seed,
         "executable": {"path": executable, "version": engine_version(executable)},
         "returncode": result.returncode,
         "command": command,
@@ -496,6 +528,169 @@ def run_engine(
         "poses": poses,
         "reason": None if poses else reason or "No valid pose output was produced.",
     }
+
+
+AGREEMENT_RMSD_ANGSTROM = 2.0
+
+
+def top_pose_file(run: dict[str, Any] | None) -> Path | None:
+    """The hash-bound file of a replicate's best-ranked pose."""
+    if run is None:
+        return None
+    poses = run.get("poses") or []
+    if not poses:
+        return None
+    reference = poses[0].get("coordinate_file") or {}
+    path = reference.get("path")
+    return Path(path) if isinstance(path, str) and Path(path).is_file() else None
+
+
+def pose_rmsd(primary: Path | None, other: Path | None) -> float | None:
+    """Heavy-atom RMSD between two poses of the same ligand, atoms in file order.
+
+    Both files come from the same input ligand through the same engine, so the
+    atom order matches and no correspondence search is needed. This is *not* a
+    symmetry-corrected RMSD: for a symmetric ligand (a benzene ring, a
+    tert-butyl group) two placements that a chemist would call the same can
+    still score a large value here. The manifest says so beside the number.
+    """
+    if primary is None or other is None:
+        return None
+    try:
+        left = reference_ligand_atoms(primary)
+        right = reference_ligand_atoms(other)
+    except DockingError:
+        return None
+    if len(left) != len(right) or not left:
+        return None
+    total = sum(
+        (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
+        for a, b in zip(left, right, strict=True)
+    )
+    return round(math.sqrt(total / len(left)), 3)
+
+
+RANKING_SCORE_KEYS = ("vina_affinity_kcal_mol", "gnina_vina_affinity_kcal_mol")
+
+
+def best_score(run: dict[str, Any] | None) -> float | None:
+    """The ranking score of a replicate's best-ranked pose.
+
+    Only the score the engine ranks by is compared across seeds. GNINA also
+    reports a CNN score (0 to 1, higher is better) and a CNN affinity on its
+    own scale; folding those into one number would make the spread meaningless.
+    """
+    if run is None:
+        return None
+    poses = run.get("poses") or []
+    if not poses:
+        return None
+    scores = poses[0].get("scores") or {}
+    for key in RANKING_SCORE_KEYS:
+        value = scores.get(key)
+        if isinstance(value, (int, float)):
+            return float(value)
+    return None
+
+
+def reproducibility(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """What repeating the search with other seeds did and did not agree on.
+
+    Docking is a stochastic search. One seed says nothing about whether the
+    pose is the engine's answer or one lucky run, so this summarizes the
+    spread across seeds instead of hiding it. It is a statement about the
+    search, not about the biology: agreeing replicates mean the engine is
+    consistent, not that the pose is right.
+    """
+    completed = [r for r in records if r["status"] == "completed"]
+    scores = [r["best_score"] for r in completed if r["best_score"] is not None]
+    deviations = [
+        r["top_pose_rmsd_to_primary_angstrom"]
+        for r in records[1:]
+        if r.get("top_pose_rmsd_to_primary_angstrom") is not None
+    ]
+    agreeing = [d for d in deviations if d <= AGREEMENT_RMSD_ANGSTROM]
+    summary: dict[str, Any] = {
+        "replicates": len(records),
+        "completed": len(completed),
+        "seeds": [r["seed"] for r in records],
+        "best_score_per_replicate": [r["best_score"] for r in records],
+        "top_pose_rmsd_to_primary_angstrom": [
+            r.get("top_pose_rmsd_to_primary_angstrom") for r in records
+        ],
+        "agreement_cutoff_angstrom": AGREEMENT_RMSD_ANGSTROM,
+        "score_note": (
+            "Scores are the engine's own ranking score in kcal/mol; GNINA's CNN outputs "
+            "are not mixed in."
+        ),
+        "rmsd_note": (
+            "Atoms are compared in file order and symmetry is not corrected for, so a "
+            "symmetric ligand can show a large RMSD for two placements that are "
+            "chemically the same."
+        ),
+    }
+    if scores:
+        summary["best_score_range"] = {
+            "min": round(min(scores), 3),
+            "max": round(max(scores), 3),
+            "spread": round(max(scores) - min(scores), 3),
+            "mean": round(sum(scores) / len(scores), 3),
+        }
+        if len(scores) > 1:
+            mean = sum(scores) / len(scores)
+            variance = sum((v - mean) ** 2 for v in scores) / (len(scores) - 1)
+            summary["best_score_range"]["stdev"] = round(math.sqrt(variance), 3)
+    if len(records) < 2:
+        summary["verdict"] = (
+            "Single seed: this run makes no statement about whether the pose is "
+            "reproducible. Rerun with --replicates to get one."
+        )
+    elif len(completed) < len(records):
+        summary["verdict"] = (
+            f"{len(completed)} of {len(records)} replicates produced poses; "
+            "the ones that failed are in engine_attempts."
+        )
+    elif not deviations:
+        summary["verdict"] = (
+            "Replicates completed but their top poses could not be compared; "
+            "see top_pose_rmsd_to_primary_angstrom."
+        )
+    else:
+        summary["verdict"] = (
+            f"{len(agreeing) + 1} of {len(records)} replicates placed the ligand within "
+            f"{AGREEMENT_RMSD_ANGSTROM} A of the primary pose "
+            f"(largest deviation {max(deviations)} A)."
+        )
+    return summary
+
+
+def reproducibility_warnings(summary: dict[str, Any]) -> list[str]:
+    """Say in the manifest itself where the replicate evidence is thin."""
+    warnings: list[str] = []
+    if summary["replicates"] < 2:
+        warnings.append(
+            "Docked with one seed. A single stochastic search is not evidence that the "
+            "pose is reproducible; --replicates 3 or more is the cheapest way to find out."
+        )
+        return warnings
+    deviations = [
+        value
+        for value in summary["top_pose_rmsd_to_primary_angstrom"][1:]
+        if value is not None
+    ]
+    if deviations and max(deviations) > AGREEMENT_RMSD_ANGSTROM:
+        warnings.append(
+            f"Replicate top poses disagree by up to {max(deviations)} A. Either the "
+            "search is not converged (raise --exhaustiveness) or there is more than one "
+            "plausible binding mode; look at the poses before carrying one into MD."
+        )
+    spread = (summary.get("best_score_range") or {}).get("spread")
+    if isinstance(spread, (int, float)) and spread > 1.0:
+        warnings.append(
+            f"Best scores across seeds span {spread} kcal/mol, which is wide for one "
+            "ligand in one box; treat the ranking as unsettled."
+        )
+    return warnings
 
 
 def backend_fallback_reason(
@@ -539,6 +734,22 @@ def main() -> None:
     )
     run.add_argument("--seed", type=int, required=True)
     run.add_argument(
+        "--replicates",
+        type=int,
+        default=1,
+        help=(
+            "independent searches to run, seeded --seed, --seed+1, ...; the first is the "
+            "primary run and the rest test whether its pose is reproducible (default: 1)"
+        ),
+    )
+    run.add_argument(
+        "--receptor-preparation",
+        help=(
+            "receptor-preparation receipt that produced --receptor, so the chain, water, "
+            "cofactor and protonation decisions are recorded with the docking result"
+        ),
+    )
+    run.add_argument(
         "--exhaustiveness",
         type=int,
         default=8,
@@ -577,6 +788,9 @@ def main() -> None:
             raise DockingError(
                 "--exhaustiveness, --num-modes and --cpu must each be at least 1."
             )
+        if args.replicates < 1:
+            raise DockingError("--replicates must be at least 1.")
+        preparation = receptor_preparation(args.receptor_preparation, receptor)
         search = {
             "exhaustiveness": args.exhaustiveness,
             "num_modes": args.num_modes,
@@ -622,19 +836,56 @@ def main() -> None:
         else:
             validate_environment_receipt(receipt, args.profile, args.backend)
             route = [args.backend]
-        runs = []
-        for engine in route:
-            executable = receipt_executable(receipt, engine)
-            attempt = run_engine(
-                engine, executable, args, center, size, args.output_dir, search
+        seeds = [args.seed + offset for offset in range(args.replicates)]
+        replicates: list[dict[str, Any]] = []
+        runs: list[dict[str, Any]] = []
+        successful: dict[str, Any] | None = None
+        primary_pose: Path | None = None
+        for index, seed in enumerate(seeds, start=1):
+            outdir = (
+                args.output_dir
+                if args.replicates == 1
+                else args.output_dir / f"replicate_{index:02d}"
             )
-            runs.append(attempt)
-            if attempt["status"] == "completed":
-                break
-        successful = next((r for r in runs if r["status"] == "completed"), None)
+            outdir.mkdir(parents=True, exist_ok=True)
+            attempts: list[dict[str, Any]] = []
+            for engine in route:
+                executable = receipt_executable(receipt, engine)
+                attempt = run_engine(
+                    engine, executable, args, center, size, outdir, search, seed
+                )
+                attempts.append(attempt)
+                if attempt["status"] == "completed":
+                    break
+            completed = next(
+                (r for r in attempts if r["status"] == "completed"), None
+            )
+            pose_file = top_pose_file(completed)
+            if index == 1:
+                runs, successful, primary_pose = attempts, completed, pose_file
+            replicates.append(
+                {
+                    "replicate": index,
+                    "seed": seed,
+                    "directory": str(outdir.resolve()),
+                    "status": "completed" if completed else "failed",
+                    "engine": completed["engine"] if completed else None,
+                    "best_score": best_score(completed),
+                    "top_pose": file_reference(pose_file) if pose_file else None,
+                    "top_pose_rmsd_to_primary_angstrom": (
+                        (0.0 if pose_file else None)
+                        if index == 1
+                        else pose_rmsd(primary_pose, pose_file)
+                    ),
+                    "engine_attempts": [
+                        {k: v for k, v in r.items() if k != "poses"} for r in attempts
+                    ],
+                }
+            )
+        agreement = reproducibility(replicates)
 
         manifest = {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
             "artifact_type": "docking_manifest",
             "created_at": started_at,
             "inputs": {
@@ -649,6 +900,10 @@ def main() -> None:
                 {k: v for k, v in r.items() if k != "poses"} for r in runs
             ],
             "seed": args.seed,
+            "seeds": seeds,
+            "replicates": replicates,
+            "reproducibility": agreement,
+            "receptor_preparation": preparation,
             "search_box": {"center": center, "size": size, **box_basis},
             "environment_receipt": {
                 **file_reference(Path(args.environment_receipt)),
@@ -663,7 +918,19 @@ def main() -> None:
                 ]
                 if successful and successful["engine"] == "vina" and args.cnn_scoring != "none"
                 else []
-            ),
+            )
+            + reproducibility_warnings(agreement)
+            + (
+                []
+                if preparation
+                else [
+                    "No receptor-preparation receipt was given, so how this receptor was "
+                    "protonated and which chains, waters and cofactors it keeps is outside "
+                    "the audit chain. Run the receptor-preparation step and pass its receipt "
+                    "with --receptor-preparation."
+                ]
+            )
+            + (preparation.get("warnings") or [] if preparation else []),
             "timestamps": {"started_at": started_at, "completed_at": stamp()},
         }
         (args.output_dir / "docking_manifest.json").write_text(
@@ -681,6 +948,8 @@ def main() -> None:
         (args.output_dir / "docking_report.md").write_text(
             "# Docking report\n\n"
             f"Backend: {manifest['engine'] or 'failed'}\n\n"
+            f"Replicates: {agreement['completed']} of {agreement['replicates']} completed. "
+            f"{agreement['verdict']}\n\n"
             "Docking and CNN values are engine-specific ranking outputs, "
             "not experimental affinities or binding free energies.\n",
             encoding="utf-8",

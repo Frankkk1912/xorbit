@@ -17,6 +17,8 @@ search box exactly.
 ## Dependencies
 
 - `molecular-modeling-environment` for an environment receipt.
+- `receptor-preparation` for the receptor and the receipt that records how it
+  was prepared.
 - `docking-project-manager` for the project brief and decisions.
 - `docking-to-md-handoff` for selected-pose MD admission.
 
@@ -65,6 +67,41 @@ Each normalized pose has a `coordinate_file` path and SHA256 for one individual
 PDBQT model; use that file, rather than the shared multi-model raw output, for
 any downstream MD handoff. Scores remain explicitly named by engine and are
 never described as experimental affinities.
+
+## The receptor it docks into
+
+`--receptor-preparation prep/receipt.json` binds the run to the
+`receptor-preparation` receipt that produced the receptor. The receptor file
+must hash to what that receipt recorded, so a structure edited afterwards, or a
+different structure with the same name, is refused rather than docked. The
+chain, water, cofactor and protonation decisions, and any accepted structural
+defects with their rationale, are copied into `docking_manifest.json` and from
+there into the MD handoff.
+
+Without the flag the run still works, and the manifest carries a warning saying
+that the receptor's preparation is outside the audit chain. That is the honest
+record of an unprepared receptor, not a reason to leave the flag off.
+
+## Replicates
+
+Docking is a stochastic search: one seed is one sample of it. `--replicates N`
+runs the search N times with seeds `--seed`, `--seed+1`, ..., each in its own
+`replicate_NN/` folder, and records in `reproducibility`:
+
+- the best ranking score of each replicate, with their range and spread,
+- the heavy-atom RMSD of each replicate's top pose to the primary one,
+- a verdict counting how many replicates landed within 2 A of the primary pose.
+
+The top-level `ranked_poses.json` is the first replicate's, so the rest of the
+pipeline is unchanged. Three replicates is the cheapest useful number.
+
+Two warnings come out of this. With one seed the manifest says that the run is
+not evidence of a reproducible pose. With replicates that disagree by more than
+2 A, or whose scores span more than 1 kcal/mol, it says the search is either
+unconverged (raise `--exhaustiveness`) or looking at more than one binding
+mode. The RMSD is taken atom by atom in file order and is **not** symmetry
+corrected, so a symmetric ligand can show a large value for two placements a
+chemist would call the same; the manifest states this beside the number.
 
 ## Boundaries
 

@@ -2,7 +2,7 @@
 
 [中文文档](README_CN.md)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](LICENSE) [![Last release: v0.2.0](https://img.shields.io/badge/Last%20release-v0.2.0-2563EB.svg)](https://github.com/Frankkk1912/xorbit/releases/tag/v0.2.0)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](LICENSE) [![Last release: v0.3.0](https://img.shields.io/badge/Last%20release-v0.3.0-2563EB.svg)](https://github.com/Frankkk1912/xorbit/releases/tag/v0.3.0)
 
 > **eXaminable Orchestration of Receptor Binding, Interactions & Trajectories.** An auditable docking-to-molecular-dynamics workflow for coding agents.
 
@@ -114,7 +114,7 @@ Use molecular-modeling-environment to audit this Ubuntu-22.04 WSL2 workspace bef
 Create an auditable docking project for receptor [receptor.pdb] and ligand [ligand.sdf]. Validate the ready environment receipt, ask me to confirm protonation, ligand charge, binding-site center, and box size, then run GNINA when its GPU capability is verified or record an explicit Vina fallback. Rank individual poses, analyze contacts, and prepare a ChimeraX-first visualization without turning docking scores into binding-energy claims.
 ```
 
-**Involved:** `docking-project-manager`, `docking-simulation-run`, `docking-complex-analysis`, `docking-visualization`.
+**Involved:** `docking-project-manager`, `receptor-preparation`, `docking-simulation-run`, `docking-complex-analysis`, `docking-visualization`.
 
 More examples, including a full GROMACS run, are in [`plugins/xorbit/README.md`](plugins/xorbit/README.md).
 
@@ -126,6 +126,7 @@ The plugin bundles these skills; matching public-safe sources also live under [`
 | ---------------------------------- | ----------------------------------------------------------------------- |
 | `molecular-modeling-environment` | Environment audit, onboarding, planning, bootstrap, and verification    |
 | `docking-project-manager`        | Persistent docking briefs, decisions, routing, and final reports        |
+| `receptor-preparation`           | Recorded chain, water, cofactor and protonation decisions for the receptor |
 | `docking-simulation-run`         | GNINA-preferred or Vina-fallback protein–ligand docking                |
 | `docking-complex-analysis`       | Deterministic protein–ligand or protein–protein contact geometry      |
 | `docking-visualization`          | ChimeraX-first or PyMOL-fallback offline 3D scenes                      |

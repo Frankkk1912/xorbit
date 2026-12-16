@@ -320,3 +320,84 @@ class CommandLineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def convergence_report(root: Path, series: dict[str, Path], verdict: str = "not_converged") -> Path:
+    """A report shaped like the output of `md-analyze convergence`."""
+    records = {}
+    for name, path in series.items():
+        values = [float(line.split()[1]) for line in path.read_text().splitlines() if not line.startswith("@")]
+        records[name] = {
+            "describes": name,
+            "source": {"path": str(path), "sha256": figure_provenance.sha256(path)},
+            "window": {"start_ns": 0.0, "end_ns": 1.95, "frames": len(values), "step_ns": 0.05},
+            "mean": sum(values) / len(values),
+            "sd": 0.1,
+            "drift": {"slope_per_ns": 0.01, "change_in_sd": 1.4},
+            "blocks": {"blocks": 5, "frames_per_block": len(values) // 5,
+                       "block_means": [1.0, 1.1, 1.2, 1.3, 1.4], "within_block_sd": 0.05,
+                       "spread_over_within_block_sd": 8.0},
+            "sampling": {"effective_samples": 12.0, "statistical_inefficiency": 3.3},
+            "halves": {"difference_in_standard_errors": 1.0},
+            "verdict": verdict,
+            "statement": "test statement",
+        }
+    report = {
+        "schema_version": "1.0",
+        "artifact_type": "md_convergence_report",
+        "parameters": {"equilibration_ns": 0.0, "blocks": 5},
+        "trajectories": [{"replicate": 1, "series": records}],
+        "principal_components": {
+            "limit": 0.5,
+            "components": {"pc1": {"cosine_content": 0.82, "diffusive": True},
+                           "pc2": {"cosine_content": 0.04, "diffusive": False}},
+            "statement": "test",
+        },
+        "replicate_agreement": {"replicates": 1, "statement": "One trajectory."},
+        "warnings": [],
+    }
+    path = root / "convergence_report.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    return path
+
+
+class ConvergenceFigureTests(unittest.TestCase):
+    def run_cli(self, *arguments):
+        return md_plot_cli.main([str(argument) for argument in arguments])
+
+    def test_the_figure_is_bound_to_every_series_it_judged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            series = {
+                "rmsd": write_series(root / "rmsd.xvg", "ns"),
+                "rg": write_series(root / "rg.xvg", "ps", scale=1.2),
+            }
+            report = convergence_report(root, series)
+            prefix = root / "figures" / "conv"
+            self.assertEqual(self.run_cli("convergence", "--report", report, "--output", prefix), 0)
+            manifest = json.loads(Path(f"{prefix}_figure_manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                sorted(manifest["inputs"]),
+                ["sys1.convergence_report", "sys1.rg", "sys1.rmsd"],
+            )
+            self.assertEqual(manifest["parameters"]["verdicts"], {"rmsd": "not_converged", "rg": "not_converged"})
+            self.assertTrue(manifest["parameters"]["cosine_content"])
+            self.assertTrue(figure_provenance.verify_figure(Path(f"{prefix}.png"), None)["valid"])
+
+    def test_editing_a_series_afterwards_is_noticed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            series = {"rmsd": write_series(root / "rmsd.xvg", "ns")}
+            report = convergence_report(root, series)
+            prefix = root / "conv"
+            self.assertEqual(self.run_cli("convergence", "--report", report, "--output", prefix), 0)
+            with (root / "rmsd.xvg").open("a", encoding="utf-8") as handle:
+                handle.write("9 9\n")
+            self.assertEqual(self.run_cli("verify", "--figure", f"{prefix}.png"), 1)
+
+    def test_another_artifact_is_not_plotted_as_a_convergence_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wrong = root / "report.json"
+            wrong.write_text(json.dumps({"artifact_type": "md_analysis_manifest"}), encoding="utf-8")
+            self.assertEqual(self.run_cli("convergence", "--report", wrong, "--output", root / "conv"), 2)

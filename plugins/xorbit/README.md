@@ -4,7 +4,7 @@
 
 > Turn a fragile docking-to-MD toolchain into an auditable workflow you can launch with one prompt.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](../../LICENSE) [![Version: v0.2.0](https://img.shields.io/badge/Version-v0.2.0-2563EB.svg)](https://github.com/Frankkk1912/xorbit) [![Platform: WSL2](https://img.shields.io/badge/Platform-WSL2-0F766E.svg)](https://github.com/Frankkk1912/xorbit)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](../../LICENSE) [![Version: v0.3.0](https://img.shields.io/badge/Version-v0.3.0-2563EB.svg)](https://github.com/Frankkk1912/xorbit) [![Platform: WSL2](https://img.shields.io/badge/Platform-WSL2-0F766E.svg)](https://github.com/Frankkk1912/xorbit)
 
 ## Overview
 
@@ -18,6 +18,7 @@ Thoughtful safeguards run through the workflow: verified GNINA/GPU docking is pr
 flowchart TD
     ENV["molecular-modeling-environment"]
     DPM["docking-project-manager"]
+    RP["receptor-preparation"]
     DSR["docking-simulation-run"]
     DCA["docking-complex-analysis"]
     DV["docking-visualization"]
@@ -28,7 +29,7 @@ flowchart TD
     MSP["md-simulation-plotting"]
 
     ENV --> DPM
-    DPM --> DSR --> DCA --> DV --> D2M
+    DPM --> RP --> DSR --> DCA --> DV --> D2M
     ENV --> MPM
     MPM --> MSR --> MTA --> MSP
     D2M --> MSR
@@ -202,7 +203,7 @@ Use molecular-modeling-environment to audit this Ubuntu-22.04 WSL2 workspace bef
 Create an auditable docking project for receptor [receptor.pdb] and ligand [ligand.sdf]. Validate the ready environment receipt, ask me to confirm protonation, ligand charge, binding-site center, and box size, then run GNINA if its GPU capability is verified or record an explicit Vina fallback. Rank and export individual poses, analyze contacts, and prepare a ChimeraX-first visualization without converting docking scores into binding-energy claims.
 ```
 
-**Expected behavior:** The Agent saves a project brief, decisions, normalized poses, engine-specific scores, manifests, deterministic contact files, and editable rendering artifacts. **Skills:** `docking-project-manager`, `docking-simulation-run`, `docking-complex-analysis`, `docking-visualization`.
+**Expected behavior:** The Agent saves a project brief, decisions, normalized poses, engine-specific scores, manifests, deterministic contact files, and editable rendering artifacts. **Skills:** `docking-project-manager`, `receptor-preparation`, `docking-simulation-run`, `docking-complex-analysis`, `docking-visualization`.
 
 ### Validate a selected docking pose before starting ligand MD
 
@@ -229,7 +230,8 @@ Start an MD project from the ready environment receipt and, for this ligand syst
 | --- | --- | --- |
 | `molecular-modeling-environment` | Audits, plans, bootstraps, and verifies evidence for WSL2/Linux GPU, Linux SSH, and CPU-fallback profiles. | During first-time onboarding, environment diagnosis, dependency checks, or before docking/MD execution. |
 | `docking-project-manager` | Maintains an auditable docking brief, decision log, workflow routing, and final report. | When starting a docking project, recording parameter decisions, or synthesizing final results. |
-| `docking-simulation-run` | Prepares and runs GNINA-preferred or Vina-fallback protein–ligand docking with normalized poses, scores, and a manifest. | When executing a reviewed protein–small-molecule docking simulation. |
+| `receptor-preparation` | Inventories a raw structure, records which chains, waters and cofactors are kept and at what pH it is protonated, and writes a receipt the docking step binds to. | Before docking, whenever the receptor comes from a PDB entry rather than an earlier prepared file. |
+| `docking-simulation-run` | Prepares and runs GNINA-preferred or Vina-fallback protein–ligand docking with normalized poses, scores, and a manifest; `--replicates` repeats the search under other seeds and reports their agreement. | When executing a reviewed protein–small-molecule docking simulation. |
 | `docking-complex-analysis` | Produces deterministic JSON/CSV geometry and contact analysis for protein–ligand or protein–protein complexes. | When an existing complex needs contacts, hydrogen-bond candidates, or binding-pocket residues before visualization or reporting. |
 | `docking-visualization` | Generates ChimeraX-first or PyMOL-fallback offline rendering scripts and 3D figures from PDBs or analysis outputs. | When turning a complex or interaction analysis into an editable scientific visualization. |
 | `ligand-parameterization` | Plans and runs ligand force-field parameterization and writes handoff-compatible `ligand_parameters.json`. | When a small-molecule ligand needs MD topology and coordinate evidence. |

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from advanced_pipeline import run_advanced_fel, run_advanced_mmpbsa, run_advanced_network
 from analysis_common import AnalysisError, verify_manifest
+from convergence import run_convergence
 from basic_pipeline import run_basic_pipeline
 
 
@@ -73,6 +74,36 @@ def main() -> None:
     mmpbsa.add_argument("--top", required=True, help="Input .top file")
     mmpbsa.add_argument("--outdir", default="analysis_out", help="Output directory")
 
+    convergence = sub.add_parser(
+        "convergence",
+        help="Drift, block averages, effective sample size, PCA cosine content and replicate agreement",
+    )
+    convergence.add_argument(
+        "--analysis-manifest",
+        type=Path,
+        action="append",
+        required=True,
+        metavar="PATH",
+        help="analysis_manifest.json from `basic`; repeat the flag once per replicate",
+    )
+    convergence.add_argument(
+        "--fel-manifest",
+        type=Path,
+        help="analysis_fel_manifest.json from `advanced-fel`, to measure the cosine content of PC1",
+    )
+    convergence.add_argument(
+        "--equilibration-ns",
+        type=float,
+        default=0.0,
+        help="Leave out the time before this from every window",
+    )
+    convergence.add_argument("--outdir", default="convergence_out", help="Output directory")
+    convergence.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Recompute into a folder that already holds a convergence report",
+    )
+
     verify = sub.add_parser("verify", help="Re-hash the files an analysis manifest recorded")
     verify.add_argument(
         "--manifest", type=Path, required=True, help="analysis_manifest.json (or the fel/network one)"
@@ -105,6 +136,14 @@ def main() -> None:
                 args.xtc,
                 args.outdir,
                 environment_receipt=args.environment_receipt,
+                overwrite=args.overwrite,
+            )
+        elif args.command == "convergence":
+            path = run_convergence(
+                args.analysis_manifest,
+                args.outdir,
+                fel_manifest=args.fel_manifest,
+                equilibration_ns=args.equilibration_ns,
                 overwrite=args.overwrite,
             )
         elif args.command == "advanced-mmpbsa":
