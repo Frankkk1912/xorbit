@@ -12,7 +12,7 @@ XORBIT (eXaminable Orchestration of Receptor Binding, Interactions & Trajectorie
 
 The workbench is built for the parts of molecular modeling that are easy to get wrong and hard to reproduce. Its non-destructive onboarding fails closed instead of silently elevating privileges or changing the host. Scientific calculations must run inside WSL2 Ubuntu-22.04 on the native ext4 filesystem—not under `/mnt/*`—while manifests, hashes, and receipts preserve the evidence needed to audit each transition.
 
-Thoughtful safeguards run through the workflow: verified GNINA/GPU docking is preferred with an explicit AutoDock Vina fallback; a selected docking pose and its ligand parameters are bound by SHA256 in a docking-to-MD admission receipt; and staged GROMACS runs validate their predecessors before continuing or resuming. The result is less glue work, fewer hidden assumptions, and a clear path from a one-line prompt to traceable scientific outputs.
+Thoughtful safeguards run through the workflow: the receptor is prepared through a recorded decision and bound to the docking run by SHA256; verified GNINA/GPU docking is preferred with an explicit AutoDock Vina fallback, and the search can be repeated under recorded seeds; a selected docking pose and its ligand parameters are bound by SHA256 in a docking-to-MD admission receipt; staged GROMACS runs validate their predecessors before continuing or resuming; and the analysis reports what the sampling supports instead of asserting convergence. The result is less glue work, fewer hidden assumptions, and a clear path from a one-line prompt to traceable scientific outputs.
 
 ```mermaid
 flowchart TD
@@ -43,15 +43,17 @@ Both branches begin with environment evidence; an admitted docking pose can cros
 ## Features
 
 - **Onboard without surprises.** Audit Windows 11, Ubuntu-22.04 on WSL2, GPU, Docker, runtime, and scientific CLIs without silent privilege escalation or destructive host changes.
-- **Dock reproducibly.** Prefer verified GNINA/GPU execution, fall back explicitly to AutoDock Vina, and preserve normalized poses, engine-specific scores, manifests, and fallback reasons.
+- **Prepare the receptor on the record.** Inventory the raw structure, decide which chains, waters and cofactors it keeps and at what pH it is protonated, accept or refuse its defects in writing, and bind the result to the docking run by SHA256.
+- **Dock reproducibly.** Prefer verified GNINA/GPU execution, fall back explicitly to AutoDock Vina, and preserve normalized poses, engine-specific scores, manifests, and fallback reasons. Repeat the search under recorded seeds and report how far the replicates agree.
 - **Analyze and render deterministically.** Extract protein–ligand or protein–protein geometry and contacts with pure Python, then generate editable ChimeraX-first or PyMOL-fallback offline scenes.
 - **Gate docking-to-MD transitions.** Bind the selected pose, ligand parameters, force-field compatibility, and protected inputs into a SHA256-backed `md_handoff.json` admission receipt.
 - **Parameterize small molecules.** Plan and run the GAFF2/acpype route while producing an auditable `ligand_parameters.json` for MD admission.
 - **Run staged GROMACS MD.** Prepare and execute energy minimization, NVT, NPT, and production stages with predecessor validation, progress records, and checkpoint-aware resumption.
 - **Separate simulation from analysis.** Run automatic RMSD/RMSF/Rg/SASA/DSSP quality control, then add hypothesis-driven advanced analyses only when the scientific question requires them.
+- **Say what the sampling supports.** Report drift, block averages, the effective sample count behind each mean, the cosine content of PC1, and whether independent replicates agree — and stop at "no drift detected in this window" rather than claiming convergence.
 - **Build publication-grade figures.** Convert `.xvg`, `.xpm`, and `.csv` analysis outputs into traceable multi-panel QC, FEL, DCCM/network, and geometry figures.
 - **Preserve project memory in PI mode.** Use `docking-project-manager` and `md-project-manager` to retain briefs, decisions, and final evidence-based reports across long projects.
-- **Enforce the runtime contract.** Validate locked Python execution, Linux-home paths, tool provenance, immutable container evidence, manifests, and all 12 bundled skills before release.
+- **Enforce the runtime contract.** Validate locked Python execution, Linux-home paths, tool provenance, immutable container evidence, manifests, and all 13 bundled skills before release.
 
 ## Quick Start
 
@@ -238,8 +240,8 @@ Start an MD project from the ready environment receipt and, for this ligand syst
 | `docking-to-md-handoff` | Validates the selected pose against ligand topology evidence and creates hash-bound `md_handoff.json`. | After pose selection and parameterization, before ligand-containing MD admission. |
 | `md-project-manager` | Acts as the project PI by preserving a pre-simulation brief and final evidence-based simulation report. | Before a new MD project and after simulation, analysis, and plotting are complete. |
 | `md-simulation-run` | Builds and runs staged GROMACS EM/NVT/NPT/production workflows with validation and resumption. | When preparing, running, resuming, or checking a GROMACS simulation. |
-| `md-trajectory-analysis` | Separates automatic QC from on-demand hypothesis-driven advanced trajectory analysis. | After `.xtc` and `.tpr` outputs exist, or when a specific advanced question is defined. |
-| `md-simulation-plotting` | Creates publication-grade multi-panel QC, FEL, DCCM/network, and geometry plots from analysis data. | After trajectory analysis has produced `.xvg`, `.xpm`, or `.csv` inputs. |
+| `md-trajectory-analysis` | Separates automatic QC from on-demand hypothesis-driven advanced trajectory analysis, and reports drift, block averages, effective sample count, PC1 cosine content and replicate agreement. | After `.xtc` and `.tpr` outputs exist, when a specific advanced question is defined, or before quoting any average from a trajectory. |
+| `md-simulation-plotting` | Creates publication-grade multi-panel QC, FEL, DCCM/network, geometry and convergence plots from analysis data. | After trajectory analysis has produced `.xvg`, `.xpm`, `.csv` or a convergence report. |
 | `molecular-geometry-common` | Shared pure-Python PDB parsing and geometry primitives used by analysis and visualization. | Internal shared library; not a standalone end-user workflow. |
 
 ## Roadmap
@@ -248,11 +250,12 @@ Start an MD project from the ready environment receipt and, for this ligand syst
 
 - [x] Released v0.1.0 as the initial WSL2-first public beta.
 - [x] Completed v0.2.0 technical acceptance for Windows 11 onboarding preflight, fail-closed WSL initialization, Codex/Claude skill discovery, hash-bound selected-pose export and docking-to-MD validation, and RTX 3080 GPU MD execution.
+- [x] Released v0.3.0: receptor preparation inside the audit chain, docking replicates, and a convergence report for MD that names what the sampling does and does not support.
 
 ### Planned
 
 - [ ] Evaluate adding PLIP; the current interaction workflow intentionally uses deterministic pure-Python geometry instead.
-- [ ] Add long-timescale MD convergence guidance; the current 100 ps acceptance run is a smoke test only.
+- [ ] Add long-timescale MD guidance to go with the v0.3.0 convergence report; the current 100 ps acceptance run is a smoke test only, and the report can say a window is undersampled but not how long the run should have been.
 - [ ] Keep unsupported boundaries explicit: native-Windows scientific execution and multi-GPU/HPC SLURM scheduling are not supported.
 
 ## Project Structure
